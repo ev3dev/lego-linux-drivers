@@ -29,6 +29,8 @@
 #include <asm/fiq.h>
 #include <mach/legoev3-fiq.h>
 
+#include "cp_intc.h"
+
 enum transfer_states {
 	TRANSFER_IDLE,
 	TRANSFER_START,
@@ -944,6 +946,8 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 
 	fiq_data->pdev = pdev;
 	legoev3_fiq_data = fiq_data;
+
+	cp_intc_fiq_enable();
 
 	return 0;
 
