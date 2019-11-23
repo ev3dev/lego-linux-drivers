@@ -565,7 +565,7 @@ int legoev3_fiq_request_port(enum legoev3_input_port_id port_id, int sda_pin,
 	int ret;
 
 	if (!legoev3_fiq_data)
-		return -ENODEV;
+		return -EPROBE_DEFER;
 	if (legoev3_fiq_data->port_req_flags & BIT(port_id))
 		return -EBUSY;
 
