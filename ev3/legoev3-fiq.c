@@ -866,7 +866,15 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 
 	ret = gpio_request(pdata->status_gpio, "fiq status");
 	if (!ret) {
-		ret = gpio_direction_output(pdata->status_gpio, 0);
+		/*
+		 * Keep the gpiod line flagged as INPUT: modern gpiolib refuses
+		 * to lock an output-flagged GPIO as an IRQ (gpiochip_lock_as_irq
+		 * rejects FLAG_IS_OUT), and we request the status-change IRQ on
+		 * this line further down. The FIQ drives the pin as a hardware
+		 * output via raw set/clr registers, so we set the hardware
+		 * direction to output directly below instead of via gpiod.
+		 */
+		ret = gpio_direction_input(pdata->status_gpio);
 	}
 	if (ret < 0) {
 		if (ret != -EPROBE_DEFER) {
@@ -877,6 +885,14 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 		return ret;
 	}
 	legoev3_fiq_set_gpio(pdata->status_gpio, &fiq_data->status_gpio);
+	/* Drive the status pin as a hardware output (0 = output on davinci). */
+	{
+		u32 dir = __raw_readl(fiq_data->gpio_base +
+				      fiq_data->status_gpio.dir_reg);
+		dir &= ~fiq_data->status_gpio.reg_mask;
+		__raw_writel(dir, fiq_data->gpio_base +
+			     fiq_data->status_gpio.dir_reg);
+	}
 
 	ret = gpio_to_irq(pdata->status_gpio);
 	if (ret < 0) {
