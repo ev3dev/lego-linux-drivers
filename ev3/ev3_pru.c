@@ -18,6 +18,7 @@
 #include <linux/leds.h>
 #include <linux/math64.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/rpmsg.h>
@@ -125,7 +126,7 @@ static void ev3_pru_led_init_one(struct ev3_tacho_rpmsg_data *priv,
 	priv->led[pwm].cdev.default_trigger = "mmc0";
 	priv->led[pwm].cdev.brightness_set = ev3_pru_led_brightness_set;
 
-	ret = led_classdev_register(dev, &priv->led[pwm].cdev);
+	ret = devm_led_classdev_register(dev, &priv->led[pwm].cdev);
 	if (ret < 0) {
 		dev_warn(dev, "Failed to register led %d (%d)\n", pwm, ret);
 	}
@@ -279,15 +280,50 @@ static const struct iio_info ev3_pru_tacho_iio_info = {
 	.read_raw = ev3_pru_tacho_read_raw,
 };
 
+static void ev3_tacho_rpmsg_put_node(void *data)
+{
+	struct device *dev = data;
+	struct device_node *np = dev->of_node;
+
+	device_set_node(dev, NULL);
+	of_node_put(np);
+}
+
+/*
+ * The PRU announces this channel at runtime, so the rpmsg core does not link it
+ * to the device tree. The output ports and motors look up their IIO channels
+ * through the node, and the node has the LED GPIOs.
+ */
+static int ev3_tacho_rpmsg_set_node(struct device *dev)
+{
+	struct device_node *np;
+
+	if (dev->of_node)
+		return 0;
+
+	np = of_find_compatible_node(NULL, NULL, "ev3dev,ev3-pru-tacho");
+	if (!np)
+		return -ENODEV;
+
+	device_set_node(dev, of_fwnode_handle(np));
+
+	return devm_add_action_or_reset(dev, ev3_tacho_rpmsg_put_node, dev);
+}
+
 static int ev3_tacho_rpmsg_probe(struct rpmsg_device *rpdev)
 {
 	struct ev3_pru_tacho_msg msg = { .type = EV3_PRU_TACHO_MSG_DATA_ADDR };
 	struct device *dev = &rpdev->dev;
 	struct iio_dev *indio_dev;
 	struct ev3_tacho_rpmsg_data *priv;
+	struct gpio_descs *pwm_gpios;
 	int i, ret;
 
 	dev_info(dev, "new channel: 0x%x -> 0x%x!\n", rpdev->src, rpdev->dst);
+
+	ret = ev3_tacho_rpmsg_set_node(dev);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "no device tree node\n");
 
 	indio_dev = devm_iio_device_alloc(dev, sizeof(*priv));
 	if (!indio_dev)
@@ -313,17 +349,17 @@ static int ev3_tacho_rpmsg_probe(struct rpmsg_device *rpdev)
 		return ret;
 
 	ret = wait_for_completion_timeout(&priv->completion,
-					  msecs_to_jiffies(10));
+					  msecs_to_jiffies(1000));
 	if (ret == 0)
-		return -ETIMEDOUT;
+		return dev_err_probe(dev, -ETIMEDOUT, "no reply from PRU\n");
 
 	priv->remote_data = devm_ioremap(dev, priv->last_value,
 					 sizeof(struct ev3_pru_tacho_remote_data));
 	if (!priv->remote_data)
 		return -ENOMEM;
 
-	memset(priv->remote_data, 0, sizeof(struct ev3_pru_tacho_remote_data));
-	
+	memset_io(priv->remote_data, 0, sizeof(struct ev3_pru_tacho_remote_data));
+
 	ret = devm_iio_triggered_buffer_setup(dev, indio_dev, NULL,
 					&ev3_pru_tacho_trigger_handler, NULL);
 	if (ret) {
@@ -331,26 +367,36 @@ static int ev3_tacho_rpmsg_probe(struct rpmsg_device *rpdev)
 		return ret;
 	}
 
-	ret = devm_iio_device_register(dev, indio_dev);
-	if (ret < 0)
-		return ret;
-
 	/* Hack to create continuous polling mode */
 	priv->sw_trigger = iio_sw_trigger_create("hrtimer", dev_name(dev));
 	if (IS_ERR(priv->sw_trigger))
 		return PTR_ERR(priv->sw_trigger);
 
 	iio_hrtimer_set_sampling_frequency(priv->sw_trigger, 500);
-	iio_trigger_set_immutable(indio_dev, priv->sw_trigger->trigger);
 
-	ret = PTR_ERR_OR_ZERO(gpiod_get_array(dev, "pwm", GPIOD_OUT_LOW));
-	if (ret)
-		dev_warn(dev, "Failed to get pwm gpios (%d)\n", ret);
+	/* Consumers start the buffer as soon as the device is registered. */
+	ret = iio_trigger_set_immutable(indio_dev, priv->sw_trigger->trigger);
+	if (ret < 0)
+		goto err_destroy_trigger;
+
+	ret = iio_device_register(indio_dev);
+	if (ret < 0)
+		goto err_destroy_trigger;
+
+	pwm_gpios = devm_gpiod_get_array(dev, "pwm", GPIOD_OUT_LOW);
+	if (IS_ERR(pwm_gpios))
+		dev_warn(dev, "Failed to get pwm gpios (%ld)\n",
+			 PTR_ERR(pwm_gpios));
 	else
 		for (i = 0; i < NUM_EV3_PRU_PWM; i++)
 			ev3_pru_led_init_one(priv, i);
 
 	return 0;
+
+err_destroy_trigger:
+	iio_sw_trigger_destroy(priv->sw_trigger);
+
+	return ret;
 }
 
 static void ev3_tacho_rpmsg_remove(struct rpmsg_device *rpdev)
@@ -364,7 +410,8 @@ static void ev3_tacho_rpmsg_remove(struct rpmsg_device *rpdev)
 	 * rpmsg callbacks. By forcing iio removal here, all buffers will be
 	 * removed and the PRU will be instructed to stop sending messages.
 	 */
-	devm_iio_device_unregister(dev, priv->indio_dev);
+	iio_device_unregister(priv->indio_dev);
+	iio_sw_trigger_destroy(priv->sw_trigger);
 
 	dev_info(&rpdev->dev, "rpmsg sample client driver is removed\n");
 }
@@ -381,7 +428,12 @@ static struct of_device_id ev3_tacho_of_id_table[] = {
 };
 MODULE_DEVICE_TABLE(of, ev3_tacho_of_id_table);
 
+/*
+ * The channel is created in the interrupt thread that handles messages from the
+ * PRU. Probe waits for such a message, so it has to run in another thread.
+ */
 static struct rpmsg_driver ev3_tacho_rpmsg_client = {
+	.drv.probe_type		= PROBE_PREFER_ASYNCHRONOUS,
 	.drv.name		= KBUILD_MODNAME,
 	.drv.of_match_table	= ev3_tacho_of_id_table,
 	.id_table		= ev3_tacho_rpmsg_id_table,
