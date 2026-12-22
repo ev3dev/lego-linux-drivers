@@ -321,11 +321,12 @@ static int legoev3_motor_tacho_cb(const void *data, void *p)
 {
 	struct legoev3_motor_data *ev3_tm = p;
 	const int *values = data;
-	int duty_cycle = ev3_tm->duty_cycle;
+	int duty_cycle;
 
 	down_write(&ev3_tm->lock);
 
 	WRITE_ONCE(ev3_tm->num_samples, ev3_tm->num_samples + 1);
+	duty_cycle = ev3_tm->duty_cycle;
 
 	/* new tacho driver counts in 4x mode, but this driver expects 2x */
 	ev3_tm->position = values[0] / 2;
