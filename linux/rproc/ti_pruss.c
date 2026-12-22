@@ -29,13 +29,11 @@ static int ti_pruss_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int ti_pruss_remove(struct platform_device *pdev)
+static void ti_pruss_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 
 	pm_runtime_disable(dev);
-
-	return 0;
 }
 
 static const struct of_device_id ti_pruss_of_match[] = {

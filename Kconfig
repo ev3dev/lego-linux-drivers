@@ -34,12 +34,17 @@ config LEGOEV3_I2C
 config LEGOEV3_PORTS
 	tristate "EV3 input and output port support"
 	default y
+	depends on IIO
+	select IIO_BUFFER
+	select IIO_BUFFER_CB
 	help
 	  Select Y to enable support for EV3 input and output ports.
 
 config LEGOEV3_PRU
 	tristate "EV3 PRU support"
 	default y
+	depends on IIO
+	select IIO_BUFFER
 	select RPMSG_VIRTIO
 	select IIO_TRIGGERED_BUFFER
 	select IIO_SW_TRIGGER
@@ -60,6 +65,9 @@ config LEGOEV3_SOUND
 config LEGOEV3_MOTORS
 	tristate "EV3 motor support"
 	default y
+	depends on IIO
+	select IIO_BUFFER
+	select IIO_BUFFER_CB
 	help
 	  Select Y to enable support for EV3 motors. Provides a common device
 	  class interface for LEGO EV3 and NXT compatible motors.

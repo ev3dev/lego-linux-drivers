@@ -642,7 +642,7 @@ err_snd_card_new:
 	return err;
 }
 
-static int evb_sound_remove(struct platform_device *pdev)
+static void evb_sound_remove(struct platform_device *pdev)
 {
 	struct snd_card *card = dev_get_drvdata(&pdev->dev);
 	struct evb_sound *chip =  card->private_data;
@@ -656,8 +656,6 @@ static int evb_sound_remove(struct platform_device *pdev)
 	evb_sound_disable(chip);
 	cancel_work_sync(&chip->disable_work);
 	pwm_disable(chip->pwm);
-
-	return 0;
 }
 
 static const struct of_device_id of_evb_sound_match[] = {

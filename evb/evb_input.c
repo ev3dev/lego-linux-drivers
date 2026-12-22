@@ -180,14 +180,12 @@ static int evb_input_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int evb_input_remove(struct platform_device *pdev)
+static void evb_input_remove(struct platform_device *pdev)
 {
 	struct evb_input_data *data = platform_get_drvdata(pdev);
 
 	input_unregister_polled_device(data->ipd);
 	iio_channel_release(data->iio);
-
-	return 0;
 }
 
 static const struct of_device_id of_evb_input_match[] = {

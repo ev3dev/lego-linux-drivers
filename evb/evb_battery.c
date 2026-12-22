@@ -131,14 +131,12 @@ static int evb_battery_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int evb_battery_remove(struct platform_device *pdev)
+static void evb_battery_remove(struct platform_device *pdev)
 {
 	struct evb_battery *batt = platform_get_drvdata(pdev);
 
 	power_supply_unregister(batt->psy);
 	iio_channel_release(batt->iio);
-
-	return 0;
 }
 
 static const struct of_device_id of_evb_battery_match[] = {

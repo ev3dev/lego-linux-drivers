@@ -127,7 +127,9 @@ static void pru_suart_stop_tx(struct uart_port *port)
 
 static void omapl_pru_tx_chars(struct omapl_pru_suart *soft_uart, u32 uart_no)
 {
-	struct circ_buf *xmit = &soft_uart->port[uart_no].state->xmit;
+	struct uart_port *port = &soft_uart->port[uart_no];
+	struct tty_port *tport = &port->state->port;
+	unsigned char ch;
 	int count = 0;
 
 	if (!(suart_get_duplex(soft_uart, uart_no) & ePRU_SUART_HALF_TX)) {
@@ -137,19 +139,19 @@ static void omapl_pru_tx_chars(struct omapl_pru_suart *soft_uart, u32 uart_no)
 	if (down_trylock(&soft_uart->port_sem[uart_no]))
 		return;
 
-	if (uart_circ_empty(xmit) || uart_tx_stopped(&soft_uart->port[uart_no])) {
-		pru_suart_stop_tx(&soft_uart->port[uart_no]);
+	if (kfifo_is_empty(&tport->xmit_fifo) || uart_tx_stopped(port)) {
+		pru_suart_stop_tx(port);
 		up(&soft_uart->port_sem[uart_no]);
 		return;
 	}
 
 	for (count = 0; count <= soft_uart->tx_loadsz; count++) {
+		if (!uart_fifo_get(port, &ch))
+			break;
 		*((char *)soft_uart->suart_dma_addr[uart_no].dma_vaddr_buff_tx +
-		  count) = xmit->buf[xmit->tail];
-		xmit->tail = (xmit->tail + 1) & (UART_XMIT_SIZE - 1);	/* limit to PAGE_SIZE */
-		soft_uart->port[uart_no].icount.tx++;
-		if (uart_circ_empty(xmit)) {
-			uart_circ_clear(xmit);
+		  count) = ch;
+		if (kfifo_is_empty(&tport->xmit_fifo)) {
+			kfifo_reset(&tport->xmit_fifo);
 			break;
 		}
 	}
@@ -163,14 +165,14 @@ static void omapl_pru_tx_chars(struct omapl_pru_suart *soft_uart, u32 uart_no)
 						&soft_uart->suart_dma_addr
 						[uart_no].dma_phys_addr_tx,
 						count)) {
-		dev_err(soft_uart->port[uart_no].dev, "failed to tx data\n");
+		dev_err(port->dev, "failed to tx data\n");
 	}
 
-	if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS)
-		uart_write_wakeup(&soft_uart->port[uart_no]);
+	if (kfifo_len(&tport->xmit_fifo) < WAKEUP_CHARS)
+		uart_write_wakeup(port);
 
 #if 0
-	if (uart_circ_empty(xmit)){
+	if (kfifo_is_empty(&tport->xmit_fifo)) {
 		__stop_tx(soft_uart, uart_no);
 	}
 #endif
@@ -327,7 +329,7 @@ static void pru_suart_break_ctl(struct uart_port *port, int break_state)
 
 static void pru_suart_set_termios(struct uart_port *port,
 				  struct ktermios *termios,
-				  struct ktermios *old)
+				  const struct ktermios *old)
 {
 	struct omapl_pru_suart *soft_uart = to_pru_suart(port);
 	unsigned char cval = 0;
@@ -949,7 +951,7 @@ err_clk_disable:
 	return err;
 }
 
-static int omapl_pru_suart_remove(struct platform_device *pdev)
+static void omapl_pru_suart_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct omapl_pru_suart *soft_uart = platform_get_drvdata(pdev);
@@ -966,8 +968,6 @@ static int omapl_pru_suart_remove(struct platform_device *pdev)
 	release_firmware(soft_uart->fw);
 	clk_disable_unprepare(soft_uart->clk_mcasp);
 	clk_disable_unprepare(soft_uart->clk_pru);
-
-	return 0;
 }
 
 static const struct of_device_id serial_omapl_pru_of_match[] = {

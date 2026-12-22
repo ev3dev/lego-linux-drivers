@@ -291,7 +291,7 @@ static void ti_pru_intc_irq_handler(struct irq_desc *desc)
 
 	while (!(val & TI_PRU_INTC_HOSTINTPRIIDX_NONE)) {
 		hwirq = val & TI_PRU_INTC_HOSTINTPRIIDX_PRI_INDEX;
-		virq = irq_linear_revmap(intc->domain, hwirq);
+		virq = irq_find_mapping(intc->domain, hwirq);
 
 		if (unlikely(!virq))
 			regmap_write(intc->regmap, TI_PRU_INTC_STATIDXCLR, hwirq);
@@ -364,7 +364,6 @@ static int ti_pru_intc_probe(struct platform_device *pdev)
 	intc->num_hosts = 10;
 	intc->has_event_select = true;
 
-	intc->irqchip.parent_device = dev;
 	intc->irqchip.name = dev_name(dev);
 	intc->irqchip.irq_ack = ti_pru_intc_irq_ack;
 	intc->irqchip.irq_mask = ti_pru_intc_irq_mask;
@@ -436,15 +435,13 @@ err_pm_runtime_disable:
 	return err;
 }
 
-static int ti_pru_intc_remove(struct platform_device *pdev)
+static void ti_pru_intc_remove(struct platform_device *pdev)
 {
 	struct ti_pru_intc_data *intc = platform_get_drvdata(pdev);
 
 	regmap_write_bits(intc->regmap, TI_PRU_INTC_GLBLEN, 1, 0);
 	irq_domain_remove(intc->domain);
 	pm_runtime_disable(&pdev->dev);
-
-	return 0;
 }
 
 static const struct of_device_id ti_pru_intc_of_match[] = {
