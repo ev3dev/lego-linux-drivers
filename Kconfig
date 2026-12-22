@@ -64,6 +64,7 @@ config LEGOEV3_MOTORS
 	tristate "EV3 motor support"
 	default y
 	depends on IIO
+	depends on LEGOEV3_PRU || !LEGOEV3_PRU # not y if LEGOEV3_PRU=m
 	select IIO_BUFFER
 	select IIO_BUFFER_CB
 	help

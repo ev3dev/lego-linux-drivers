@@ -21,9 +21,19 @@
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
+#include <linux/preempt.h>
 #include <linux/rpmsg.h>
+#include <linux/spinlock.h>
 #include <linux/types.h>
 
+#include "ev3_pru.h"
+
+/*
+ * Every sample wakes a thread, and 500 of them per second use about a quarter
+ * of the CPU. So only take samples while a motor is under control. The motor
+ * driver reads the position and speed of the others when something asks for
+ * them.
+ */
 #define EV3_PRU_TACHO_PERIOD	ns_to_ktime(NSEC_PER_SEC / 500)
 
 /* from PRU */
@@ -80,6 +90,10 @@ struct ev3_tacho_rpmsg_data {
 	struct rpmsg_device *rpdev;
 	struct completion completion;
 	u32 last_value;
+	/* protects busy_channels and trigger_enabled */
+	spinlock_t busy_lock;
+	u32 busy_channels;
+	bool trigger_enabled;
 };
 
 static enum hrtimer_restart ev3_pru_tacho_timer(struct hrtimer *timer)
@@ -96,11 +110,16 @@ static enum hrtimer_restart ev3_pru_tacho_timer(struct hrtimer *timer)
 static int ev3_pru_tacho_set_trigger_state(struct iio_trigger *trig, bool state)
 {
 	struct ev3_tacho_rpmsg_data *priv = iio_trigger_get_drvdata(trig);
+	unsigned long flags;
 
-	if (state)
+	spin_lock_irqsave(&priv->busy_lock, flags);
+	priv->trigger_enabled = state;
+	if (state && priv->busy_channels)
 		hrtimer_start(&priv->timer, EV3_PRU_TACHO_PERIOD,
 			      HRTIMER_MODE_REL_HARD);
-	else
+	spin_unlock_irqrestore(&priv->busy_lock, flags);
+
+	if (!state)
 		hrtimer_cancel(&priv->timer);
 
 	return 0;
@@ -111,6 +130,42 @@ static const struct iio_trigger_ops ev3_pru_tacho_trigger_ops = {
 	/* Another device could keep the timer running after remove. */
 	.validate_device = iio_trigger_validate_own_device,
 };
+
+/**
+ * ev3_pru_tacho_set_busy - tell if a motor needs samples
+ * @indio_dev: The tacho IIO device.
+ * @channel: The motor channel.
+ * @busy: True while the motor driver controls the motor.
+ *
+ * The device only takes samples while at least one channel is busy.
+ */
+void ev3_pru_tacho_set_busy(struct iio_dev *indio_dev, unsigned int channel,
+			    bool busy)
+{
+	struct ev3_tacho_rpmsg_data *priv = iio_priv(indio_dev);
+	unsigned long flags;
+	bool was_busy;
+
+	spin_lock_irqsave(&priv->busy_lock, flags);
+
+	was_busy = priv->busy_channels;
+	if (busy)
+		priv->busy_channels |= BIT(channel);
+	else
+		priv->busy_channels &= ~BIT(channel);
+
+	/* The timer stays off when the PRU stops before the motor is gone. */
+	if (priv->trigger_enabled && was_busy != !!priv->busy_channels) {
+		if (was_busy)
+			hrtimer_try_to_cancel(&priv->timer);
+		else
+			hrtimer_start(&priv->timer, EV3_PRU_TACHO_PERIOD,
+				      HRTIMER_MODE_REL_HARD);
+	}
+
+	spin_unlock_irqrestore(&priv->busy_lock, flags);
+}
+EXPORT_SYMBOL_GPL(ev3_pru_tacho_set_busy);
 
 static int ev3_tacho_rpmsg_cb(struct rpmsg_device *rpdev, void *data, int len,
 			      void *p, u32 src)
@@ -264,7 +319,12 @@ static int ev3_pru_tacho_read_raw(struct iio_dev *indio_dev,
 	case IIO_CHAN_INFO_PROCESSED:
 		switch (chan->type) {
 		case IIO_FREQUENCY:
-			*val = ev3_pru_tacho_get_freq(data, chan->channel);
+			/*
+			 * During a long preemption, the PRU would overwrite the
+			 * older entries.
+			 */
+			scoped_guard(preempt)
+				*val = ev3_pru_tacho_get_freq(data, chan->channel);
 			return IIO_VAL_INT;
 		default:
 			break;
@@ -374,6 +434,7 @@ static int ev3_tacho_rpmsg_probe(struct rpmsg_device *rpdev)
 	indio_dev->num_channels = ARRAY_SIZE(ev3_tacho_rpmsg_channels);
 
 	init_completion(&priv->completion);
+	spin_lock_init(&priv->busy_lock);
 
 	dev_set_drvdata(dev, priv);
 
