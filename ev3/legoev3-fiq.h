@@ -27,6 +27,8 @@
  * @gpio_mem_size: Size of GPIO memory.
  * @ehrpwm_mem_base: Base memory address of EHRPWM controller.
  * @ehrowm_mem_size: Size of EHROWM memory.
+ * @timer_mem_base: Base memory address of the timer for I2C.
+ * @timer_mem_size: Size of timer memory.
  * @timer_irq: Timer interrupt for I2C callback.
  * @ehrpwm_irq: EHRPWM interrupt for sound callback.
  * @status_gpio: GPIO that is not physically connected that can be used to
@@ -40,6 +42,8 @@ struct legoev3_fiq_platform_data {
 	unsigned gpio_mem_size;
 	unsigned ehrpwm_mem_base;
 	unsigned ehrpwm_mem_size;
+	unsigned timer_mem_base;
+	unsigned timer_mem_size;
 	unsigned timer_irq;
 	unsigned ehrpwm_irq;
 	int status_gpio;

@@ -183,6 +183,24 @@ static inline void legoev3_fiq_disable(int irq)
 	__raw_writel(irq, legoev3_fiq_data->intc_base + EICR);
 }
 
+#define CMR(irq) (0x400 + ((irq) & ~3)) /* Channel Map Registers */
+#define FIQ_CHANNEL_EHRPWM 0
+#define FIQ_CHANNEL_TIMER 1
+/*
+ * Channels 0 and 1 raise a FIQ, the others an IRQ. The interrupt controller
+ * driver puts all interrupts on an IRQ channel.
+ */
+static void legoev3_fiq_set_channel(struct legoev3_fiq_data *fiq_data, int irq,
+				    u8 channel)
+{
+	void __iomem *reg = fiq_data->intc_base + CMR(irq);
+	int shift = (irq & 3) * 8;
+
+	__raw_writel(irq, fiq_data->intc_base + EICR);
+	__raw_writel((__raw_readl(reg) & ~(0xff << shift)) | channel << shift,
+		     reg);
+}
+
 #define GPIR 0x80 /* Global Prioritized Index Register */
 static inline int legoev3_fiq_get_irq(void)
 {
@@ -717,21 +735,6 @@ bool legoev3_fiq_ehrpwm_int_is_enabled(void)
 }
 EXPORT_SYMBOL_GPL(legoev3_fiq_ehrpwm_int_is_enabled);
 
-/*
- * Only called when the ehrpwm interrupt is configured as regular IRQ and
- * not as a FIQ. In other words, this is for debugging (when assigned to IRQ)
- * and serves as a dummy callback during normal usage (when assigned to FIQ).
- */
-static irqreturn_t legoev3_fiq_ehrpwm_et_callback(int irq, void *data)
-{
-	fiq_c_handler_t handler = get_fiq_c_handler();
-
-	if (handler)
-		handler();
-
-	return IRQ_HANDLED;
-}
-
 int legoev3_fiq_ehrpwm_request(void)
 {
 	int err;
@@ -756,13 +759,10 @@ int legoev3_fiq_ehrpwm_request(void)
 		return err;
 	}
 
-	err = request_irq(legoev3_fiq_data->ehrpwm_irq,
-			  legoev3_fiq_ehrpwm_et_callback, 0,
-			  "legoev3_fiq_ehrpwm_debug",
-			  &legoev3_fiq_data->ehrpwm_data);
-	if (err)
-		dev_warn(&legoev3_fiq_data->pdev->dev,
-			 "Failed to request ehrpwm irq.");
+	/* This is the number on the interrupt controller, not a Linux IRQ. */
+	fiq_ehrpwm_clear_irq();
+	legoev3_fiq_ack(legoev3_fiq_data->ehrpwm_irq);
+	legoev3_fiq_enable(legoev3_fiq_data->ehrpwm_irq);
 
 	return 0;
 }
@@ -773,10 +773,11 @@ void legoev3_fiq_ehrpwm_release(void)
 	if (!legoev3_fiq_data)
 		return;
 
-	local_fiq_disable();
+	legoev3_fiq_disable(legoev3_fiq_data->ehrpwm_irq);
 	free_irq(legoev3_fiq_data->status_gpio_irq,
 		 &legoev3_fiq_data->ehrpwm_data);
-	free_irq(legoev3_fiq_data->ehrpwm_irq, &legoev3_fiq_data->ehrpwm_data);
+
+	local_fiq_disable();
 	legoev3_fiq_data->ehrpwm_data.period_elapsed_flag = 0;
 	legoev3_fiq_data->ehrpwm_data.requested_flag = 0;
 	local_fiq_enable();
@@ -829,10 +830,39 @@ void legoev3_fiq_ehrpwm_set_volume(int volume)
 }
 EXPORT_SYMBOL_GPL(legoev3_fiq_ehrpwm_set_volume);
 
+#define TIM34 0x14 /* Timer Counter Register 34 */
+#define PRD34 0x1C /* Timer Period Register 34 */
+#define TCR 0x20 /* Timer Control Register */
+#define TCR_ENAMODE34_PERIODIC (2 << 22)
+#define TGCR 0x24 /* Timer Global Control Register */
+#define TGCR_32BIT_UNCHAINED (1 << 2)
+#define TGCR_TIM12RS BIT(0)
+#define TGCR_TIM34RS BIT(1)
+#define FIQ_TIMER_HZ 20000 /* two ticks for each I2C clock */
+#define FIQ_TIMER_CLK_HZ 24000000
+
+/*
+ * Start the timer for the input port I2C. It is the upper half of the watchdog
+ * timer. The watchdog driver only writes to that timer when the watchdog is
+ * started or for a reboot.
+ */
+static void legoev3_fiq_start_timer(void __iomem *base)
+{
+	__raw_writel(0, base + TCR);
+	__raw_writel(0, base + TGCR);
+	__raw_writel(TGCR_32BIT_UNCHAINED, base + TGCR);
+	__raw_writel(TGCR_32BIT_UNCHAINED | TGCR_TIM12RS | TGCR_TIM34RS,
+		     base + TGCR);
+	__raw_writel(0, base + TIM34);
+	__raw_writel(FIQ_TIMER_CLK_HZ / FIQ_TIMER_HZ, base + PRD34);
+	__raw_writel(TCR_ENAMODE34_PERIODIC, base + TCR);
+}
+
 static int legoev3_fiq_probe(struct platform_device *pdev)
 {
 	struct legoev3_fiq_data *fiq_data;
 	struct legoev3_fiq_platform_data *pdata;
+	void __iomem *timer_base;
 	int ret;
 
 	if (legoev3_fiq_data)
@@ -859,6 +889,11 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 	fiq_data->ehrpwm_base = devm_ioremap(&pdev->dev, pdata->ehrpwm_mem_base,
 					     pdata->ehrpwm_mem_size);
 	if (WARN_ON(!fiq_data->ehrpwm_base))
+		return -EADDRNOTAVAIL;
+
+	timer_base = devm_ioremap(&pdev->dev, pdata->timer_mem_base,
+				  pdata->timer_mem_size);
+	if (WARN_ON(!timer_base))
 		return -EADDRNOTAVAIL;
 
 	fiq_data->timer_irq = pdata->timer_irq;
@@ -910,6 +945,12 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 
 	fiq_data->pdev = pdev;
 	legoev3_fiq_data = fiq_data;
+
+	legoev3_fiq_set_channel(fiq_data, fiq_data->ehrpwm_irq,
+				FIQ_CHANNEL_EHRPWM);
+	legoev3_fiq_set_channel(fiq_data, fiq_data->timer_irq,
+				FIQ_CHANNEL_TIMER);
+	legoev3_fiq_start_timer(timer_base);
 
 	cp_intc_fiq_enable();
 
