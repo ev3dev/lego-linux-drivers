@@ -1635,7 +1635,6 @@ static ssize_t Device1Write(struct file *File, const char *Buffer, size_t Count,
 {
 
 	SBYTE Buf[20] = { 0 };
-	int Lng = 0;
 	UBYTE Tmp;
 
 	if (Count > sizeof(Buf))
@@ -2324,7 +2323,7 @@ static ssize_t Device1Write(struct file *File, const char *Buffer, size_t Count,
 		break;
 	}
 
-	return Lng;
+	return Count;
 }
 
 static ssize_t Device1Read(struct file *File, char *Buffer, size_t Count,
@@ -2342,10 +2341,30 @@ static ssize_t Device1Read(struct file *File, char *Buffer, size_t Count,
 	return Lng;
 }
 
+/* Do not let the motors run on when the program that started them is gone. */
+static int Device1Release(struct inode *Inode, struct file *File)
+{
+	UBYTE Tmp;
+
+	if (!(File->f_mode & FMODE_WRITE))
+		return 0;
+
+	TestAndFloatSyncedMotors(0x0F, FALSE);
+
+	for (Tmp = 0; Tmp < OUTPUTS; Tmp++) {
+		Motor[Tmp].Mutex = TRUE;
+		StopAndFloatMotor(Tmp);
+		Motor[Tmp].Mutex = FALSE;
+	}
+
+	return 0;
+}
+
 static const struct file_operations Device1Entries = {
 	.owner	= THIS_MODULE,
 	.read	= Device1Read,
 	.write	= Device1Write,
+	.release = Device1Release,
 };
 
 static struct miscdevice Device1 = {
@@ -2602,7 +2621,6 @@ static UBYTE dCalculateSpeed(UBYTE No, SBYTE *pSpeed)
 static ssize_t Device2Write(struct file *File, const char *Buffer, size_t Count,
 			    loff_t *Data)
 {
-	int Lng = 0;
 	SBYTE Buf[20] = { 0 };
 
 	if (Count > 20)
@@ -2614,7 +2632,7 @@ static ssize_t Device2Write(struct file *File, const char *Buffer, size_t Count,
 	ReadyStatus |= Buf[0];   // Set Ready flag
 	TestStatus  |= Buf[0];   // Set Test flag
 
-	return Lng;
+	return Count;
 }
 
 static ssize_t Device2Read(struct file *File, char *Buffer, size_t Count, loff_t *Offset)
