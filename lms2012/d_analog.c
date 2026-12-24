@@ -23,12 +23,16 @@
 #include <linux/debugfs.h>
 #include <linux/device.h>
 #include <linux/fs.h>
+#include <linux/gpio/consumer.h>
 #include <linux/hrtimer.h>
 #include <linux/init.h>
+#include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -201,10 +205,55 @@ static u8 InputPoint2 = 0;
 #define POUTHigh(p, i)	gpiod_direction_output(Device1Lms2012Compat->out_pins[p]->desc[i], 1)
 #define POUTFloat(p, i)	gpiod_direction_input(Device1Lms2012Compat->out_pins[p]->desc[i])
 
-#define SPIRead(i)	gpiod_get_value(Device1Lms2012Compat->spi_pins->desc[i])
 #define SPILow(i)	gpiod_direction_output(Device1Lms2012Compat->spi_pins->desc[i], 0)
 #define SPIHigh(i)	gpiod_direction_output(Device1Lms2012Compat->spi_pins->desc[i], 1)
 #define SPIFloat(i)	gpiod_direction_input(Device1Lms2012Compat->spi_pins->desc[i])
+
+/* registers of the GPIO controller, for each bank of 32 pins */
+#define GPIO_BANK(n)	(0x10 + 0x28 * (n))
+#define GPIO_SET_DATA	0x08
+#define GPIO_CLR_DATA	0x0c
+#define GPIO_IN_DATA	0x10
+
+static void __iomem *GpioBase;
+
+typedef struct {
+	void __iomem *Bank;
+	u32 Mask;
+} SPIPIN;
+
+static SPIPIN SpiPin[ADC_SPI_PINS];
+
+static int SpiInit(void)
+{
+	struct device_node *np;
+	int i;
+
+	np = of_find_compatible_node(NULL, NULL, "ti,dm6441-gpio");
+	GpioBase = of_iomap(np, 0);
+	of_node_put(np);
+	if (!GpioBase)
+		return -ENOMEM;
+
+	for (i = 0; i < ADC_SPI_PINS; i++) {
+		int Pin = desc_to_gpio(Device1Lms2012Compat->spi_pins->desc[i]);
+
+		SpiPin[i].Bank = GpioBase + GPIO_BANK(Pin / 32);
+		SpiPin[i].Mask = BIT(Pin % 32);
+	}
+
+	return 0;
+}
+
+static inline void SpiSet(int i, bool Value)
+{
+	writel_relaxed(SpiPin[i].Mask, SpiPin[i].Bank + (Value ? GPIO_SET_DATA : GPIO_CLR_DATA));
+}
+
+static inline bool SpiGet(int i)
+{
+	return readl_relaxed(SpiPin[i].Bank + GPIO_IN_DATA) & SpiPin[i].Mask;
+}
 
 static void SpiReset(void)
 {
@@ -214,27 +263,29 @@ static void SpiReset(void)
 	SPIFloat(ADCMISO);
 }
 
-u16 SpiUpdate(u16 DataOut)
+/*
+ * This runs in a hard IRQ, up to four times in a row. The tacho interrupts of
+ * the motors read a direction pin, so they count the wrong way when they are
+ * late. With gpiod functions this takes long enough for that.
+ */
+static u16 SpiUpdate(u16 DataOut)
 {
 	u16 DataIn = 0;
 	u8 Bit = 16;
 
-	SPILow(ADCCS);
+	SpiSet(ADCCS, 0);
 
 	while (Bit--) {
-		if (DataOut & 0x8000)
-			SPIHigh(ADCMOSI);
-		else
-			SPILow(ADCMOSI);
-		SPIHigh(ADCCLK);
+		SpiSet(ADCMOSI, !!(DataOut & 0x8000));
+		SpiSet(ADCCLK, 1);
 		DataOut <<= 1;
 		DataIn  <<= 1;
-		if (SPIRead(ADCMISO))
+		if (SpiGet(ADCMISO))
 			DataIn |= 1;
-		SPILow(ADCCLK);
+		SpiSet(ADCCLK, 0);
 	}
 
-	SPIHigh(ADCCS);
+	SpiSet(ADCCS, 1);
 
 	return DataIn;
 }
@@ -706,8 +757,15 @@ static int Device1Init(struct device * parent)
 
 	Device1Lms2012Compat = dev_get_drvdata(Device1Lms2012CompatDev);
 
+	ret = SpiInit();
+	if (ret < 0) {
+		put_device(Device1Lms2012CompatDev);
+		return ret;
+	}
+
 	kmalloc_ptr = kmalloc((NPAGES + 2) * PAGE_SIZE, GFP_KERNEL);
 	if (!kmalloc_ptr) {
+		iounmap(GpioBase);
 		put_device(Device1Lms2012CompatDev);
 		return -ENOMEM;
 	}
@@ -744,6 +802,7 @@ static int Device1Init(struct device * parent)
 			ClearPageReserved(virt_to_page((void *)pTmp + i));
 		}
 		kfree(kmalloc_ptr);
+		iounmap(GpioBase);
 		put_device(Device1Lms2012CompatDev);
 
 		return ret;
@@ -795,6 +854,7 @@ static void Device1Exit(void)
 		ClearPageReserved(virt_to_page((void *)pTmp + i));
 	}
 	kfree(kmalloc_ptr);
+	iounmap(GpioBase);
 	put_device(Device1Lms2012CompatDev);
 }
 
