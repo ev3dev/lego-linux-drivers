@@ -31,6 +31,7 @@
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/rcupdate.h>
 #include <linux/sched.h>
@@ -38,6 +39,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 
+#include "../ev3/ev3_pru.h"
 #include "lms2012.h"
 
 #define MODULE_NAME		"pwm_module"
@@ -291,6 +293,14 @@ static SLONG *(TimerSteps[OUTPUTS]) = {
 static TACHOSAMPLES    TachoSamples[OUTPUTS];
 static UBYTE           ReadyStatus = 0;
 static UBYTE           TestStatus  = 0;
+
+/*
+ * The interrupt can be too late to read the direction, even at a low speed. The
+ * motor then counts backward and runs at full power without an end. The PRU
+ * sees each edge, so its count is used when there is one.
+ */
+static bool            UsePru;
+static SLONG           PruCount[OUTPUTS];
 
 static MOTORDATA       MotorData[OUTPUTS];
 static MOTORDATA       *pMotor = MotorData;
@@ -1022,9 +1032,16 @@ static enum hrtimer_restart Device1TimerInterrupt1(struct hrtimer *pTimer)
 
 	static SLONG volatile TmpTacho;
 	static SLONG volatile Tmp;
+	SLONG Count;
 
 	hrtimer_forward_now(pTimer, Device1Time);
 	for (No = 0; No < OUTPUTS; No++) {
+		if (UsePru) {
+			UsePru = ev3_pru_tacho_get_count(No, &Count);
+			// The PRU counts the edges of two signals, LEGO those of one
+			if (UsePru)
+				Motor[No].IrqTacho = Count >> 1;
+		}
 		TmpTacho = Motor[No].IrqTacho;
 		Tmp      = (TmpTacho - Motor[No].OldTachoCnt);
 
@@ -1541,6 +1558,8 @@ static irqreturn_t d_pwm_handle_gpio_irq(int irq, void * dev)
 	ULONG IntState;
 	ULONG DirState;
 	ktime_t Timer;
+	SLONG Count;
+	UBYTE Direction;
 	UBYTE Port = (long)dev;
 
 	// Sample all necessary items as fast as possible
@@ -1552,59 +1571,29 @@ static irqreturn_t d_pwm_handle_gpio_irq(int irq, void * dev)
 	TachoSamples[Port].TachoArray[TmpPtr] = Timer;
 	TachoSamples[Port].ArrayPtr = TmpPtr;
 
-	if ((35 < Motor[Port].Speed) || (-35 > Motor[Port].Speed)) {
-		if (FORWARD == Motor[Port].Direction)
+	if (UsePru && ev3_pru_tacho_get_count(Port, &Count)) {
+		Direction = Motor[Port].Direction;
+		if (Count != PruCount[Port])
+			Direction = Count - PruCount[Port] > 0 ? FORWARD : BACKWARD;
+		PruCount[Port] = Count;
+	} else {
+		if ((35 < Motor[Port].Speed) || (-35 > Motor[Port].Speed))
+			Direction = Motor[Port].Direction;
+		else
+			Direction = !IntState == !DirState ? FORWARD : BACKWARD;
+
+		if (FORWARD == Direction)
 			Motor[Port].IrqTacho++;
 		else
 			Motor[Port].IrqTacho--;
-
-		if (Motor[Port].DirChgPtr < SamplesPerSpeed[Port][SAMPLES_ABOVE_SPEED_75])
-			Motor[Port].DirChgPtr++;
-	} else {
-		if (IntState) {
-			if (DirState) {
-				if (FORWARD == Motor[Port].Direction) {
-					if (Motor[Port].DirChgPtr < SamplesPerSpeed[Port][SAMPLES_ABOVE_SPEED_75])
-						Motor[Port].DirChgPtr++;
-				} else {
-					Motor[Port].DirChgPtr = 0;
-				}
-				Motor[Port].IrqTacho++;
-				Motor[Port].Direction = FORWARD;
-			} else {
-				if (BACKWARD == Motor[Port].Direction) {
-					TachoSamples[Port].TachoArray[TmpPtr] = Timer;
-					TachoSamples[Port].ArrayPtr = TmpPtr;
-					if (Motor[Port].DirChgPtr < SamplesPerSpeed[Port][SAMPLES_ABOVE_SPEED_75])
-						Motor[Port].DirChgPtr++;
-				} else {
-					Motor[Port].DirChgPtr = 0;
-				}
-				Motor[Port].IrqTacho--;
-				Motor[Port].Direction = BACKWARD;
-			}
-		} else {
-			if (DirState) {
-				if (BACKWARD == Motor[Port].Direction) {
-					if (Motor[Port].DirChgPtr < SamplesPerSpeed[Port][SAMPLES_ABOVE_SPEED_75])
-						Motor[Port].DirChgPtr++;
-				} else {
-					Motor[Port].DirChgPtr = 0;
-				}
-				Motor[Port].IrqTacho--;
-				Motor[Port].Direction = BACKWARD;
-			} else {
-				if (FORWARD == Motor[Port].Direction) {
-					if (Motor[Port].DirChgPtr < SamplesPerSpeed[Port][SAMPLES_ABOVE_SPEED_75])
-						Motor[Port].DirChgPtr++;
-				} else {
-					Motor[Port].DirChgPtr = 0;
-				}
-				Motor[Port].IrqTacho++;
-				Motor[Port].Direction = FORWARD;
-			}
-		}
 	}
+
+	if (Direction != Motor[Port].Direction)
+		Motor[Port].DirChgPtr = 0;
+	else if (Motor[Port].DirChgPtr < SamplesPerSpeed[Port][SAMPLES_ABOVE_SPEED_75])
+		Motor[Port].DirChgPtr++;
+
+	Motor[Port].Direction = Direction;
 
 	return IRQ_HANDLED;
 }
@@ -2432,6 +2421,7 @@ static struct dentry *device1_debug;
 
 static int Device1Init(struct device * parent)
 {
+	struct device_node *np;
 	int ret;
 	UBYTE Tmp = 0;
 
@@ -2440,6 +2430,14 @@ static int Device1Init(struct device * parent)
 		return -EPROBE_DEFER;
 
 	Device1Lms2012Compat = dev_get_drvdata(Device1Lms2012CompatDev);
+
+	np = of_find_compatible_node(NULL, NULL, "ev3dev,ev3-pru-tacho");
+	UsePru = IS_REACHABLE(CONFIG_LEGOEV3_PRU) && np;
+	of_node_put(np);
+	if (UsePru && !ev3_pru_tacho_get_count(0, &PruCount[0])) {
+		put_device(Device1Lms2012CompatDev);
+		return -EPROBE_DEFER;
+	}
 
 	for (Tmp = 0; Tmp < OUTPUTS; Tmp++) {
 		memset(&Motor[Tmp], 0, sizeof(MOTOR));
@@ -2471,6 +2469,12 @@ static int Device1Init(struct device * parent)
 
 	SyncMNos[0] = UNUSED_SYNC_MOTOR;
 	SyncMNos[1] = UNUSED_SYNC_MOTOR;
+
+	for (Tmp = 0; UsePru && Tmp < OUTPUTS; Tmp++) {
+		UsePru = ev3_pru_tacho_get_count(Tmp, &PruCount[Tmp]);
+		Motor[Tmp].IrqTacho = PruCount[Tmp] >> 1;
+		Motor[Tmp].OldTachoCnt = Motor[Tmp].IrqTacho;
+	}
 
 	ret = gpiod_to_irq(Device1Lms2012Compat->out_pins[0]->desc[OUTPUT_PORT_PIN6]);
 	if (ret < 0)

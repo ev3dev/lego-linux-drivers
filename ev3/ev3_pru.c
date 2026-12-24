@@ -22,6 +22,7 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/preempt.h>
+#include <linux/rcupdate.h>
 #include <linux/rpmsg.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
@@ -166,6 +167,31 @@ void ev3_pru_tacho_set_busy(struct iio_dev *indio_dev, unsigned int channel,
 	spin_unlock_irqrestore(&priv->busy_lock, flags);
 }
 EXPORT_SYMBOL_GPL(ev3_pru_tacho_set_busy);
+
+static struct ev3_pru_tacho_remote_data __rcu *ev3_pru_tacho_data;
+
+/**
+ * ev3_pru_tacho_get_count - read the position of a motor in any context
+ * @channel: The motor channel.
+ * @count: The position. It counts the edges of both tacho signals.
+ *
+ * Return: false when the PRU does not run.
+ */
+bool ev3_pru_tacho_get_count(unsigned int channel, s32 *count)
+{
+	struct ev3_pru_tacho_remote_data *data;
+
+	guard(rcu)();
+
+	data = rcu_dereference(ev3_pru_tacho_data);
+	if (!data)
+		return false;
+
+	*count = data->position[channel][data->head[channel]];
+
+	return true;
+}
+EXPORT_SYMBOL_GPL(ev3_pru_tacho_get_count);
 
 static int ev3_tacho_rpmsg_cb(struct rpmsg_device *rpdev, void *data, int len,
 			      void *p, u32 src)
@@ -492,6 +518,8 @@ static int ev3_tacho_rpmsg_probe(struct rpmsg_device *rpdev)
 		for (i = 0; i < NUM_EV3_PRU_PWM; i++)
 			ev3_pru_led_init_one(priv, i);
 
+	rcu_assign_pointer(ev3_pru_tacho_data, priv->remote_data);
+
 	return 0;
 }
 
@@ -499,6 +527,9 @@ static void ev3_tacho_rpmsg_remove(struct rpmsg_device *rpdev)
 {
 	struct device *dev = &rpdev->dev;
 	struct ev3_tacho_rpmsg_data *priv = dev_get_drvdata(dev);
+
+	RCU_INIT_POINTER(ev3_pru_tacho_data, NULL);
+	synchronize_rcu();
 
 	/*
 	 * Need to manually call this now to prevent crash. If we don't rproc
