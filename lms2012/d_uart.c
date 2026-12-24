@@ -1620,14 +1620,12 @@ static long Device1Ioctl(struct file *File, unsigned int Request, unsigned long 
 	DEVCON   DevCon;
 	DATA8    Port;
 	DATA8    Mode;
-	int      ret;
 
 	switch (Request) {
 
 	case UART_SET_CONN:
-		ret = copy_from_user((void*)&DevCon, (void*)Pointer, sizeof(DEVCON));
-		if (ret < 0)
-			return ret;
+		if (copy_from_user((void*)&DevCon, (void*)Pointer, sizeof(DEVCON)))
+			return -EFAULT;
 
 		for (Port = 0; Port < INPUTS; Port++) {
 			if (DevCon.Connection[Port] == CONN_INPUT_UART) {
@@ -1658,11 +1656,14 @@ static long Device1Ioctl(struct file *File, unsigned int Request, unsigned long 
 		break;
 
 	case UART_READ_MODE_INFO:
-		ret = copy_from_user((void*)&UartCtl, (void*)Pointer, sizeof(UARTCTL));
-		if (ret < 0)
-			return ret;
+		if (copy_from_user((void*)&UartCtl, (void*)Pointer, sizeof(UARTCTL)))
+			return -EFAULT;
 		Port = UartCtl.Port;
+		if (Port < 0 || Port >= INPUTS)
+			return -EINVAL;
 		Mode = UartCtl.Mode;
+		if (Mode < 0)
+			return -EINVAL;
 
 #ifdef DEBUG
 		if (TypeData[Port][Mode].Name[0]) {
@@ -1677,17 +1678,19 @@ static long Device1Ioctl(struct file *File, unsigned int Request, unsigned long 
 			}
 			Changed[Port][Mode] = 0;
 		}
-		ret = copy_to_user((void*)Pointer, (void*)&UartCtl, sizeof(UARTCTL));
-		if (ret < 0)
-			return ret;
+		if (copy_to_user((void*)Pointer, (void*)&UartCtl, sizeof(UARTCTL)))
+			return -EFAULT;
 		break;
 
 	case UART_NACK_MODE_INFO:
-		ret = copy_from_user((void*)&UartCtl, (void*)Pointer, sizeof(UARTCTL));
-		if (ret < 0)
-			return ret;
+		if (copy_from_user((void*)&UartCtl, (void*)Pointer, sizeof(UARTCTL)))
+			return -EFAULT;
 		Port = UartCtl.Port;
+		if (Port < 0 || Port >= INPUTS)
+			return -EINVAL;
 		Mode = UartCtl.Mode;
+		if (Mode < 0)
+			return -EINVAL;
 
 #ifdef DEBUG
 		snprintf(UartBuffer, UARTBUFFERSIZE, "d_uart %d   Device1Ioctl: NACK    Type=%d Mode=%d\n", Port, TypeData[Port][Mode].Type, Mode);
@@ -1699,10 +1702,11 @@ static long Device1Ioctl(struct file *File, unsigned int Request, unsigned long 
 		break;
 
 	case UART_CLEAR_CHANGED:
-		ret = copy_from_user((void*)&UartCtl, (void*)Pointer, sizeof(UARTCTL));
-		if (ret < 0)
-			return ret;
+		if (copy_from_user((void*)&UartCtl, (void*)Pointer, sizeof(UARTCTL)))
+			return -EFAULT;
 		Port = UartCtl.Port;
+		if (Port < 0 || Port >= INPUTS)
+			return -EINVAL;
 
 		pUart->Status[Port] &= ~UART_PORT_CHANGED;
 		break;
@@ -1717,17 +1721,15 @@ static ssize_t Device1Write(struct file *File, const char *Buffer, size_t Count,
 	char    Buf[UART_DATA_LENGTH + 1] = { 0 };
 	DATA8   Port;
 	int     Lng = 0;
-	int     ret;
 
 	if (Count <= (UART_DATA_LENGTH + 1)) {
 
-		ret = copy_from_user(Buf, Buffer, Count);
-		if (ret < 0)
-			return ret;
+		if (copy_from_user(Buf, Buffer, Count))
+			return -EFAULT;
 
 		Port = Buf[0];
 
-		if (Port < INPUTS) {
+		if (Port >= 0 && Port < INPUTS) {
 			Lng = 1;
 
 			while (Lng < Count) {
@@ -1747,7 +1749,6 @@ static ssize_t Device1Read(struct file *File, char *Buffer, size_t Count, loff_t
 {
 	char Buf[256];
 	int Lng = 0;
-	int ret;
 
 #ifdef DEBUG_UART_WRITE
 	if (LogOutPointer != LogPointer) {
@@ -1797,9 +1798,8 @@ static ssize_t Device1Read(struct file *File, char *Buffer, size_t Count, loff_t
 	}
 #endif
 
-	ret = copy_to_user(Buffer, Buf, Lng);
-	if (ret < 0)
-		return ret;
+	if (copy_to_user(Buffer, Buf, Lng))
+		return -EFAULT;
 
 	return Lng;
 }

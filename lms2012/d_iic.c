@@ -653,14 +653,12 @@ static long Device1Ioctl(struct file *File, unsigned int Request, unsigned long 
 	IICSTR IicStr;
 	IICDAT IicDat;
 	DATA8 Port = 0;
-	int ret;
 
 	switch (Request) {
 		case IIC_SET_CONN:
 		{
-			ret = copy_from_user((void*)&DevCon, (void*)Pointer, sizeof(DevCon));
-			if (ret < 0)
-				return ret;
+			if (copy_from_user((void*)&DevCon, (void*)Pointer, sizeof(DevCon)))
+				return -EFAULT;
 
 			for (Port = 0; Port < INPUTS; Port++) {
 				if (DevCon.Connection[Port] == CONN_NXT_IIC) {
@@ -692,11 +690,16 @@ static long Device1Ioctl(struct file *File, unsigned int Request, unsigned long 
 
 		case IIC_SET:
 		{
-			ret = copy_from_user((void*)&IicStr, (void*)Pointer, sizeof(IicStr));
-			if (ret < 0)
-				return ret;
+			if (copy_from_user((void*)&IicStr, (void*)Pointer, sizeof(IicStr)))
+				return -EFAULT;
 
 			Port = IicStr.Port;
+			if (Port < 0 || Port >= INPUTS)
+				return -EINVAL;
+			if (IicStr.SetupLng < 0 || IicStr.SetupLng > 4 ||
+			    IicStr.PollLng < 0 || IicStr.PollLng > 4 ||
+			    abs(IicStr.ReadLng) > IIC_DATA_LENGTH)
+				return -EINVAL;
 
 			memcpy(&IicStrings[Port], &IicStr, sizeof(IICSTR));
 			IicPort[Port].State = IIC_SETUP_START;
@@ -706,11 +709,15 @@ static long Device1Ioctl(struct file *File, unsigned int Request, unsigned long 
 
 		case IIC_SETUP:
 		{
-			ret = copy_from_user((void*)&IicDat, (void*)Pointer, sizeof(IicDat));
-			if (ret < 0)
-				return ret;
+			if (copy_from_user((void*)&IicDat, (void*)Pointer, sizeof(IicDat)))
+				return -EFAULT;
 
 			Port = IicDat.Port;
+			if (Port < 0 || Port >= INPUTS)
+				return -EINVAL;
+			/* the first byte is the address, so it is always there */
+			if (IicDat.WrLng < 1)
+				return -EINVAL;
 			IicDat.Result = BUSY;
 
 			if (!(pIic->Status[Port] & IIC_WRITE_REQUEST)) {
@@ -747,27 +754,26 @@ static long Device1Ioctl(struct file *File, unsigned int Request, unsigned long 
 				pIic->Status[Port] = 0;
 			}
 
-			ret = copy_to_user((void *)Pointer, (void *)&IicDat, sizeof(IicDat));
-			if (ret < 0)
-				return ret;
+			if (copy_to_user((void *)Pointer, (void *)&IicDat, sizeof(IicDat)))
+				return -EFAULT;
 		}
 		break;
 
 		case IIC_READ_TYPE_INFO:
 		{
-			ret = copy_from_user((void*)&IicStr, (void*)Pointer, sizeof(IicStr));
-			if (ret < 0)
-				return ret;
+			if (copy_from_user((void*)&IicStr, (void*)Pointer, sizeof(IicStr)))
+				return -EFAULT;
 
 			Port = IicStr.Port;
+			if (Port < 0 || Port >= INPUTS)
+				return -EINVAL;
 			memcpy(IicStr.Manufacturer, IicStrings[Port].Manufacturer, IIC_NAME_LENGTH + 1);
 			memcpy(IicStr.SensorType, IicStrings[Port].SensorType, IIC_NAME_LENGTH + 1);
 
 			pIic->Changed[Port] = 0;
 
-			ret = copy_to_user((void *)Pointer, (void *)&IicStr, sizeof(IicStr));
-			if (ret < 0)
-				return ret;
+			if (copy_to_user((void *)Pointer, (void *)&IicStr, sizeof(IicStr)))
+				return -EFAULT;
 
 		}
 		break;

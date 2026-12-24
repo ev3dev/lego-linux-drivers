@@ -1634,14 +1634,15 @@ static ssize_t Device1Write(struct file *File, const char *Buffer, size_t Count,
 			    loff_t *Data)
 {
 
-	SBYTE Buf[20];
+	SBYTE Buf[20] = { 0 };
 	int Lng = 0;
 	UBYTE Tmp;
-	int ret;
 
-	ret = copy_from_user(Buf, Buffer, Count);
-	if (ret < 0)
-		return ret;
+	if (Count > sizeof(Buf))
+		return -EINVAL;
+
+	if (copy_from_user(Buf, Buffer, Count))
+		return -EFAULT;
 
 	switch ((UBYTE)(Buf[0])) {
 
@@ -2067,6 +2068,10 @@ static ssize_t Device1Write(struct file *File, const char *Buffer, size_t Count,
 
 		memcpy((UBYTE*)(&(StepSync.Cmd)), &Buf[0], sizeof(StepSync));
 
+		/* SyncMNos[] has room for exactly two motors */
+		if (hweight8(StepSync.Nos & (BIT(OUTPUTS) - 1)) != 2)
+			return -EINVAL;
+
 		TestAndFloatSyncedMotors(StepSync.Nos, TRUE);
 
 		//Check if exceeding speed limits
@@ -2190,6 +2195,10 @@ static ssize_t Device1Write(struct file *File, const char *Buffer, size_t Count,
 		TIMESYNC  TimeSync;
 
 		memcpy((UBYTE*)(&(TimeSync.Cmd)), &Buf[0], sizeof(TimeSync));
+
+		/* SyncMNos[] has room for exactly two motors */
+		if (hweight8(TimeSync.Nos & (BIT(OUTPUTS) - 1)) != 2)
+			return -EINVAL;
 
 		TestAndFloatSyncedMotors(TimeSync.Nos, TRUE);
 
@@ -2322,14 +2331,13 @@ static ssize_t Device1Read(struct file *File, char *Buffer, size_t Count,
 			   loff_t *Offset)
 {
 	char Buf[10];
-	int Lng, ret;
+	int Lng;
 
 	Lng = scnprintf(&Buf[0], Count, "%01u ", ReadyStatus);
 	Lng += scnprintf(&Buf[Lng], Count - Lng, "%01u ", TestStatus);
 
-	ret = copy_to_user(Buffer, Buf, Lng);
-	if (ret < 0)
-		return ret;
+	if (copy_to_user(Buffer, Buf, Lng))
+		return -EFAULT;
 
 	return Lng;
 }
@@ -2595,15 +2603,13 @@ static ssize_t Device2Write(struct file *File, const char *Buffer, size_t Count,
 			    loff_t *Data)
 {
 	int Lng = 0;
-	SBYTE Buf[20];
-	int ret;
+	SBYTE Buf[20] = { 0 };
 
 	if (Count > 20)
 		return -EINVAL;
 
-	ret = copy_from_user(Buf, Buffer, Count);
-	if (ret < 0)
-		return ret;
+	if (copy_from_user(Buf, Buffer, Count))
+		return -EFAULT;
 
 	ReadyStatus |= Buf[0];   // Set Ready flag
 	TestStatus  |= Buf[0];   // Set Test flag
