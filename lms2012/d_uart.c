@@ -238,11 +238,11 @@ struct d_uart_ldisc_data {
 
 static struct d_uart_ldisc_data d_uart_ldisc_data[INPUTS];
 
-static void d_uart_receive_buf(struct tty_struct *tty, const unsigned char *cp,
-			       char *fp, int count)
+static void d_uart_receive_buf(struct tty_struct *tty, const u8 *cp,
+			       const u8 *fp, size_t count)
 {
 	struct d_uart_ldisc_data *data = tty->disc_data;
-	int i;
+	size_t i;
 
 	for (i = 0; i < count; i++) {
 		data->UartRecBuf[data->UartRecBufIn] = cp[i];
@@ -485,7 +485,7 @@ static UARTPORT UartPort[INPUTS];
 static UART UartDefault;
 static UART *pUart = &UartDefault;
 
-static struct tasklet_hrtimer Device1Timer;
+static struct hrtimer Device1Timer;
 static ktime_t        Device1Time;
 
 static UBYTE TestMode = 0;
@@ -1853,7 +1853,7 @@ static int Device1Init(struct device *parent)
 
 	pTmp = (UWORD*)((((unsigned long)kmalloc_ptr) + PAGE_SIZE - 1) & PAGE_MASK);
 	for (i = 0; i < NPAGES * PAGE_SIZE; i += PAGE_SIZE)
-		SetPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		SetPageReserved(virt_to_page((void *)pTmp + i));
 	pUart = (UART*)pTmp;
 	memset(pUart, 0, sizeof(UART));
 
@@ -1882,16 +1882,16 @@ static int Device1Init(struct device *parent)
 		goto err1;
 
 	Device1Time = ktime_set(0, UART_TIMER_RESOLUTION * 100000);
-	tasklet_hrtimer_init(&Device1Timer, Device1TimerInterrupt1,
-			     CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	hrtimer_setup(&Device1Timer, Device1TimerInterrupt1, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL_SOFT);
 
-	tasklet_hrtimer_start(&Device1Timer, Device1Time, HRTIMER_MODE_REL);
+	hrtimer_start(&Device1Timer, Device1Time, HRTIMER_MODE_REL_SOFT);
 
 	return 0;
 
 err1:
 	for (i = 0; i < NPAGES * PAGE_SIZE; i+= PAGE_SIZE) {
-		ClearPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		ClearPageReserved(virt_to_page((void *)pTmp + i));
 	}
 	kfree(kmalloc_ptr);
 err0:
@@ -1906,7 +1906,7 @@ static void Device1Exit(void)
 	UWORD   *pTmp;
 	int     i;
 
-	tasklet_hrtimer_cancel(&Device1Timer);
+	hrtimer_cancel(&Device1Timer);
 
 	misc_deregister(&Device1);
 
@@ -1926,7 +1926,7 @@ static void Device1Exit(void)
 	pUart = &UartDefault;
 
 	for (i = 0; i < NPAGES * PAGE_SIZE; i+= PAGE_SIZE) {
-		ClearPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		ClearPageReserved(virt_to_page((void *)pTmp + i));
 	}
 	kfree(kmalloc_ptr);
 
@@ -2026,6 +2026,8 @@ static int d_uart_probe(struct platform_device *pdev)
 	int ret;
 
 	ret = Device1Init(&pdev->dev);
+	if (ret)
+		return ret;
 
 	/*
 	 * Technically, this should be in module init, but since there is only

@@ -824,7 +824,7 @@ static int Device1Init(struct device * parent)
 
 	pTmp = (IIC*)((((unsigned long)kmalloc_ptr) + PAGE_SIZE - 1) & PAGE_MASK);
 	for (i = 0; i < NPAGES * PAGE_SIZE; i += PAGE_SIZE)
-		SetPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		SetPageReserved(virt_to_page((void *)pTmp + i));
 	pIic = pTmp;
 	memset(pIic, 0, sizeof(IIC));
 
@@ -844,15 +844,15 @@ static int Device1Init(struct device * parent)
 		goto err1;
 
 	Device1Time = ktime_set(0, IIC_TIMER_RESOLUTION * 100000);
-	hrtimer_init(&Device1Timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	Device1Timer.function = Device1TimerInterrupt1;
+	hrtimer_setup(&Device1Timer, Device1TimerInterrupt1, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
 	hrtimer_start(&Device1Timer, Device1Time, HRTIMER_MODE_REL);
 
 	return 0;
 
 err1:
 	for (i = 0; i < NPAGES * PAGE_SIZE; i+= PAGE_SIZE)
-		ClearPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		ClearPageReserved(virt_to_page((void *)pTmp + i));
 	kfree(kmalloc_ptr);
 err0:
 	put_device(Device1Lms2012CompatDev);
@@ -872,7 +872,7 @@ static void Device1Exit(void)
 
 	// free shared memory
 	for (i = 0; i < NPAGES * PAGE_SIZE; i+= PAGE_SIZE)
-		ClearPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		ClearPageReserved(virt_to_page((void *)pTmp + i));
 	kfree(kmalloc_ptr);
 
 	misc_deregister(&Device1);

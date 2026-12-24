@@ -17,6 +17,8 @@
 #include <linux/power_supply.h>
 #include <linux/slab.h>
 
+#include "lms2012.h"
+
 struct lms2012_battery {
 	struct power_supply_desc desc;
 	struct power_supply *psy;

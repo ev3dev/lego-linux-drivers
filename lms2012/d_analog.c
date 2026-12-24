@@ -714,7 +714,7 @@ static int Device1Init(struct device * parent)
 
 	pTmp = (u16*)((((unsigned long)kmalloc_ptr) + PAGE_SIZE - 1) & PAGE_MASK);
 	for (i = 0; i < NPAGES * PAGE_SIZE; i += PAGE_SIZE) {
-		SetPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		SetPageReserved(virt_to_page((void *)pTmp + i));
 	}
 	pAnalog = (ANALOG*)pTmp;
 	memset(pAnalog, 0, sizeof(ANALOG));
@@ -741,7 +741,7 @@ static int Device1Init(struct device * parent)
 	ret = misc_register(&Device1);
 	if (ret < 0) {
 		for (i = 0; i < NPAGES * PAGE_SIZE; i+= PAGE_SIZE) {
-			ClearPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+			ClearPageReserved(virt_to_page((void *)pTmp + i));
 		}
 		kfree(kmalloc_ptr);
 		put_device(Device1Lms2012CompatDev);
@@ -763,8 +763,8 @@ static int Device1Init(struct device * parent)
 #endif
 
 	Device1Time = ktime_set(0, DEVICE_UPDATE_TIME);
-	hrtimer_init(&Device1Timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	Device1Timer.function = Device1TimerInterrupt1;
+	hrtimer_setup(&Device1Timer, Device1TimerInterrupt1, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
 
 	hrtimer_start(&Device1Timer, Device1Time, HRTIMER_MODE_REL);
 
@@ -792,7 +792,7 @@ static void Device1Exit(void)
 	pAnalog = &AnalogDefault;
 
 	for (i = 0; i < NPAGES * PAGE_SIZE; i+= PAGE_SIZE) {
-		ClearPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		ClearPageReserved(virt_to_page((void *)pTmp + i));
 	}
 	kfree(kmalloc_ptr);
 	put_device(Device1Lms2012CompatDev);
@@ -1007,8 +1007,8 @@ static void NxtColorCommStop(u8 Port)
 static void NxtColorCommInit(void)
 {
 	NxtColorTime = ktime_set(0, NXTCOLOR_TIMER_RESOLUTION * 1000);
-	hrtimer_init(&NxtColorTimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	NxtColorTimer.function = NxtColorCommIntr;
+	hrtimer_setup(&NxtColorTimer, NxtColorCommIntr, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
 }
 
 #endif
@@ -1721,8 +1721,8 @@ static int Device3Init(struct device * parent)
 		return ret;
 
 	Device3Time = ktime_set(0, DCM_TIMER_RESOLUTION * 1000000);
-	hrtimer_init(&Device3Timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	Device3Timer.function = Device3TimerInterrupt1;
+	hrtimer_setup(&Device3Timer, Device3TimerInterrupt1, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
 
 	hrtimer_start(&Device3Timer, Device3Time, HRTIMER_MODE_REL);
 

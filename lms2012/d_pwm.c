@@ -477,7 +477,7 @@ static inline void SetDuty(UBYTE Port, ULONG Duty)
 {
 	pwm_set_relative_duty_cycle(&Device1Lms2012Compat->out_pwm_states[Port],
 				    Duty, MAX_POWER);
-	pwm_apply_state(Device1Lms2012Compat->out_pwms[Port],
+	pwm_apply_atomic(Device1Lms2012Compat->out_pwms[Port],
 			&Device1Lms2012Compat->out_pwm_states[Port]);
 }
 
@@ -2435,7 +2435,7 @@ static int Device1Init(struct device * parent)
 	for (Tmp = 0; Tmp < OUTPUTS; Tmp++) {
 		Device1Lms2012Compat->out_pwm_states[Tmp].duty_cycle = 0;
 		Device1Lms2012Compat->out_pwm_states[Tmp].enabled = true;
-		pwm_apply_state(Device1Lms2012Compat->out_pwms[Tmp],
+		pwm_apply_atomic(Device1Lms2012Compat->out_pwms[Tmp],
 				&Device1Lms2012Compat->out_pwm_states[Tmp]);
 		OutputFloat(Tmp, OUTPUT_PORT_PIN6);
 		OutputFloat(Tmp, OUTPUT_PORT_PIN5R);
@@ -2657,7 +2657,7 @@ static int Device2Init(struct device *parent)
 
 	pTmp = (MOTORDATA*)((((unsigned long)kmalloc_ptr) + PAGE_SIZE - 1) & PAGE_MASK);
 	for (i = 0; i < NPAGES * PAGE_SIZE; i += PAGE_SIZE) {
-		SetPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		SetPageReserved(virt_to_page((void *)pTmp + i));
 	}
 	pMotor = pTmp;
 	memset(pMotor, 0, sizeof(MotorData));
@@ -2683,7 +2683,7 @@ static void Device2Exit(void)
 	pMotor = MotorData;
 	// free shared memory
 	for (i = 0; i < NPAGES * PAGE_SIZE; i+= PAGE_SIZE) {
-		ClearPageReserved(virt_to_page(((unsigned long)pTmp) + i));
+		ClearPageReserved(virt_to_page((void *)pTmp + i));
 	}
 
 	kfree(kmalloc_ptr);
@@ -2705,8 +2705,8 @@ static int d_pwm_probe(struct platform_device *pdev)
 
 	// Setup timer irq
 	Device1Time = ktime_set(0, SOFT_TIMER_SETUP);
-	hrtimer_init(&Device1Timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	Device1Timer.function = Device1TimerInterrupt1;
+	hrtimer_setup(&Device1Timer, Device1TimerInterrupt1, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
 	hrtimer_start(&Device1Timer, Device1Time, HRTIMER_MODE_REL);
 
 	pr_info("d_pwm registered\n");
