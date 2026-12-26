@@ -37,6 +37,9 @@ config LEGOEV3_PORTS
 	depends on IIO
 	select IIO_BUFFER
 	select IIO_BUFFER_CB
+	select IIO_TRIGGER
+	select IIO_SW_TRIGGER
+	select IIO_HRTIMER_TRIGGER
 	help
 	  Select Y to enable support for EV3 input and output ports.
 

@@ -25,6 +25,10 @@
 #include <linux/console.h>
 #include <linux/device.h>
 #include <linux/err.h>
+#include <linux/iio/consumer.h>
+#include <linux/iio/iio.h>
+#include <linux/iio/sw_trigger.h>
+#include <linux/iio/trigger.h>
 #include <linux/module.h>
 #include <linux/of_platform.h>
 #include <linux/of.h>
@@ -48,6 +52,49 @@ static void ev3_ports_disable_node(struct device_node *np)
 	newprop->value = kstrdup("disabled", GFP_KERNEL);
 	newprop->length = sizeof("disabled");
 	of_update_property(np, newprop);
+}
+
+/*
+ * The ports and the analog sensors need new ADC values all the time, but the ADC
+ * driver only reads them when it has a trigger. The hrtimer trigger runs at
+ * 100 Hz by default.
+ *
+ * There is no way to take the trigger away from the ADC again, so it is only
+ * created once and stays there when this driver is removed.
+ */
+static int ev3_ports_init_adc_trigger(struct device *dev)
+{
+	struct iio_channel *chan = ERR_PTR(-ENODEV);
+	struct iio_sw_trigger *trigger;
+	int err = 0;
+
+	/* All ports use the same ADC, so any channel will do. */
+	for_each_available_child_of_node_scoped(dev->of_node, child) {
+		chan = fwnode_iio_channel_get_by_name(of_fwnode_handle(child),
+						      NULL);
+		if (!IS_ERR(chan) || PTR_ERR(chan) == -EPROBE_DEFER)
+			break;
+	}
+	if (IS_ERR(chan))
+		return PTR_ERR(chan);
+
+	if (chan->indio_dev->trig)
+		goto out;
+
+	trigger = iio_sw_trigger_create("hrtimer", "ev3-ports-adc");
+	if (IS_ERR(trigger)) {
+		err = PTR_ERR(trigger);
+		goto out;
+	}
+
+	err = iio_trigger_set_immutable(chan->indio_dev, trigger->trigger);
+	if (err)
+		iio_sw_trigger_destroy(trigger);
+
+out:
+	iio_channel_release(chan);
+
+	return err;
 }
 
 static int ev3_ports_probe(struct platform_device *pdev)
@@ -82,6 +129,11 @@ static int ev3_ports_probe(struct platform_device *pdev)
 		}
 		console_list_unlock();
 	}
+
+	err = ev3_ports_init_adc_trigger(&pdev->dev);
+	if (err)
+		return dev_err_probe(&pdev->dev, err,
+				     "Could not set up the ADC trigger.\n");
 
 	err = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
 	if (err < 0) {
@@ -139,4 +191,5 @@ module_exit(ev3_ports_driver_exit);
 MODULE_DESCRIPTION("Support for LEGO MINDSTORMS EV3 input and output ports.");
 MODULE_AUTHOR("David Lechner <david@lechnology.com>");
 MODULE_LICENSE("GPL");
+MODULE_SOFTDEP("pre: iio-trig-hrtimer");
 MODULE_ALIAS("platform:ev3-ports");
