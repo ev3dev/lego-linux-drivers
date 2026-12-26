@@ -16,8 +16,7 @@
 #include <linux/i2c.h>
 #include <sound/pcm.h>
 
-#define LEGOEV3_DT 1
-#include <../../../drivers/lego/ev3/legoev3_i2c.h>
+#include "legoev3_i2c.h"
 
 /**
  * struct legoev3_fiq_platform_data - platform specific data

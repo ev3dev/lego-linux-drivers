@@ -55,7 +55,7 @@
 #include <sound/pcm.h>
 
 #if IS_ENABLED(CONFIG_LEGOEV3_FIQ)
-#include "../../arch/arm/mach-davinci/legoev3-fiq.h"
+#include "legoev3-fiq.h"
 #endif
 
 #define DRIVER_NAME	"snd-legoev3"
