@@ -133,6 +133,18 @@ static void snd_legoev3_disable_work(struct work_struct *work)
 	gpiod_set_value(chip->ena_gpio, 0);
 }
 
+/* Unlike pwm_config(), this can be called in atomic context. */
+static int snd_legoev3_set_pwm(struct snd_legoev3 *chip, int duty, int period)
+{
+	struct pwm_state state;
+
+	pwm_get_state(chip->pwm, &state);
+	state.duty_cycle = duty;
+	state.period = period;
+
+	return pwm_apply_atomic(chip->pwm, &state);
+}
+
 /*--- tone/beep mode ---*/
 
 static int snd_legoev3_apply_tone_volume(struct snd_legoev3 *chip)
@@ -147,7 +159,7 @@ static int snd_legoev3_apply_tone_volume(struct snd_legoev3 *chip)
 	 */
 	duty = (pwm_get_period(chip->pwm) * chip->tone_volume / MAX_VOLUME) >> 4;
 
-	return pwm_config(chip->pwm, duty, pwm_get_period(chip->pwm));
+	return snd_legoev3_set_pwm(chip, duty, pwm_get_period(chip->pwm));
 }
 
 static int snd_legoev3_do_tone(struct snd_legoev3 *chip, int hz)
@@ -159,7 +171,7 @@ static int snd_legoev3_do_tone(struct snd_legoev3 *chip, int hz)
 		return -EBUSY;
 
 	if (hz <= 0) {
-		err = pwm_config(chip->pwm, 0, pwm_get_period(chip->pwm));
+		err = snd_legoev3_set_pwm(chip, 0, pwm_get_period(chip->pwm));
 		if (err < 0)
 			return err;
 		snd_legoev3_disable(chip);
@@ -174,7 +186,7 @@ static int snd_legoev3_do_tone(struct snd_legoev3 *chip, int hz)
 	 * Just setting the period here - duty cycle is set in
 	 * snd_legoev3_apply_tone_volume().
 	 */
-	err = pwm_config(chip->pwm, 0, NSEC_PER_SEC / hz);
+	err = snd_legoev3_set_pwm(chip, 0, NSEC_PER_SEC / hz);
 	if (err < 0)
 		return err;
 
@@ -304,7 +316,7 @@ static enum hrtimer_restart snd_legoev3_pcm_timer_callback(struct hrtimer *timer
 	 */
 	*(short *)(runtime->dma_area + chip->pcm_playback_ptr) = 0;
 
-	pwm_config(pwm, duty, pwm_get_period(pwm));
+	snd_legoev3_set_pwm(chip, duty, pwm_get_period(pwm));
 
 	chip->pcm_playback_ptr += frames_to_bytes(runtime, 1);
 	if (chip->pcm_playback_ptr >= snd_pcm_lib_buffer_bytes(substream))
