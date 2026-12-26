@@ -6,9 +6,9 @@
  */
 
 #include <linux/gpio/consumer.h>
+#include <linux/hrtimer.h>
 #include <linux/iio/buffer.h>
 #include <linux/iio/iio.h>
-#include <linux/iio/sw_trigger.h>
 #include <linux/iio/trigger_consumer.h>
 #include <linux/iio/trigger.h>
 #include <linux/iio/triggered_buffer.h>
@@ -23,6 +23,8 @@
 #include <linux/platform_device.h>
 #include <linux/rpmsg.h>
 #include <linux/types.h>
+
+#define EV3_PRU_TACHO_PERIOD	ns_to_ktime(NSEC_PER_SEC / 500)
 
 /* from PRU */
 
@@ -72,11 +74,42 @@ struct ev3_pru_led {
 struct ev3_tacho_rpmsg_data {
 	__iomem void *remote_data;
 	struct iio_dev *indio_dev;
-	struct iio_sw_trigger *sw_trigger;
+	struct iio_trigger *trig;
+	struct hrtimer timer;
 	struct ev3_pru_led led[NUM_EV3_PRU_PWM];
 	struct rpmsg_device *rpdev;
 	struct completion completion;
 	u32 last_value;
+};
+
+static enum hrtimer_restart ev3_pru_tacho_timer(struct hrtimer *timer)
+{
+	struct ev3_tacho_rpmsg_data *priv =
+		container_of(timer, struct ev3_tacho_rpmsg_data, timer);
+
+	hrtimer_forward_now(timer, EV3_PRU_TACHO_PERIOD);
+	iio_trigger_poll(priv->trig);
+
+	return HRTIMER_RESTART;
+}
+
+static int ev3_pru_tacho_set_trigger_state(struct iio_trigger *trig, bool state)
+{
+	struct ev3_tacho_rpmsg_data *priv = iio_trigger_get_drvdata(trig);
+
+	if (state)
+		hrtimer_start(&priv->timer, EV3_PRU_TACHO_PERIOD,
+			      HRTIMER_MODE_REL_HARD);
+	else
+		hrtimer_cancel(&priv->timer);
+
+	return 0;
+}
+
+static const struct iio_trigger_ops ev3_pru_tacho_trigger_ops = {
+	.set_trigger_state = ev3_pru_tacho_set_trigger_state,
+	/* Another device could keep the timer running after remove. */
+	.validate_device = iio_trigger_validate_own_device,
 };
 
 static int ev3_tacho_rpmsg_cb(struct rpmsg_device *rpdev, void *data, int len,
@@ -367,21 +400,28 @@ static int ev3_tacho_rpmsg_probe(struct rpmsg_device *rpdev)
 		return ret;
 	}
 
-	/* Hack to create continuous polling mode */
-	priv->sw_trigger = iio_sw_trigger_create("hrtimer", dev_name(dev));
-	if (IS_ERR(priv->sw_trigger))
-		return PTR_ERR(priv->sw_trigger);
+	hrtimer_setup(&priv->timer, ev3_pru_tacho_timer, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL_HARD);
 
-	iio_hrtimer_set_sampling_frequency(priv->sw_trigger, 500);
+	priv->trig = devm_iio_trigger_alloc(dev, "%s", dev_name(dev));
+	if (!priv->trig)
+		return -ENOMEM;
+
+	priv->trig->ops = &ev3_pru_tacho_trigger_ops;
+	iio_trigger_set_drvdata(priv->trig, priv);
+
+	ret = devm_iio_trigger_register(dev, priv->trig);
+	if (ret < 0)
+		return ret;
 
 	/* Consumers start the buffer as soon as the device is registered. */
-	ret = iio_trigger_set_immutable(indio_dev, priv->sw_trigger->trigger);
+	ret = iio_trigger_set_immutable(indio_dev, priv->trig);
 	if (ret < 0)
-		goto err_destroy_trigger;
+		return ret;
 
 	ret = iio_device_register(indio_dev);
 	if (ret < 0)
-		goto err_destroy_trigger;
+		return ret;
 
 	pwm_gpios = devm_gpiod_get_array(dev, "pwm", GPIOD_OUT_LOW);
 	if (IS_ERR(pwm_gpios))
@@ -392,11 +432,6 @@ static int ev3_tacho_rpmsg_probe(struct rpmsg_device *rpdev)
 			ev3_pru_led_init_one(priv, i);
 
 	return 0;
-
-err_destroy_trigger:
-	iio_sw_trigger_destroy(priv->sw_trigger);
-
-	return ret;
 }
 
 static void ev3_tacho_rpmsg_remove(struct rpmsg_device *rpdev)
@@ -408,10 +443,10 @@ static void ev3_tacho_rpmsg_remove(struct rpmsg_device *rpdev)
 	 * Need to manually call this now to prevent crash. If we don't rproc
 	 * device can be removed before iio device while we are still receiving
 	 * rpmsg callbacks. By forcing iio removal here, all buffers will be
-	 * removed and the PRU will be instructed to stop sending messages.
+	 * removed and the PRU will be instructed to stop sending messages. This
+	 * also stops the timer.
 	 */
 	iio_device_unregister(priv->indio_dev);
-	iio_sw_trigger_destroy(priv->sw_trigger);
 
 	dev_info(&rpdev->dev, "rpmsg sample client driver is removed\n");
 }

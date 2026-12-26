@@ -47,8 +47,6 @@ config LEGOEV3_PRU
 	select IIO_BUFFER
 	select RPMSG_VIRTIO
 	select IIO_TRIGGERED_BUFFER
-	select IIO_SW_TRIGGER
-	select IIO_HRTIMER_TRIGGER
 	help
 		Select Y to enable for PRU support on the EV3.
 
