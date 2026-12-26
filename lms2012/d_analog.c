@@ -1792,7 +1792,7 @@ err0:
 	return ret;
 }
 
-static int d_analog_remove(struct platform_device *pdev)
+static void d_analog_remove(struct platform_device *pdev)
 {
 	if (bat)
 		lms2012_battery_remove(bat);
@@ -1800,8 +1800,6 @@ static int d_analog_remove(struct platform_device *pdev)
 	Device1Exit();
 
 	pr_info("d_analog removed\n");
-
-	return 0;
 }
 
 static struct platform_driver d_analog_driver = {

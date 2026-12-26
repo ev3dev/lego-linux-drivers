@@ -894,13 +894,11 @@ static int d_iic_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int d_iic_remove(struct platform_device *pdev)
+static void d_iic_remove(struct platform_device *pdev)
 {
 	Device1Exit();
 
 	pr_info("d_iic removed\n");
-
-	return 0;
 }
 
 static struct platform_driver d_iic_driver = {

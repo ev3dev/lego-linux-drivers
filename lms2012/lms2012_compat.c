@@ -307,7 +307,7 @@ static int lms2012_compat_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int lms2012_compat_remove(struct platform_device *pdev)
+static void lms2012_compat_remove(struct platform_device *pdev)
 {
 	struct lms2012_compat *lms = platform_get_drvdata(pdev);
 
@@ -318,8 +318,6 @@ static int lms2012_compat_remove(struct platform_device *pdev)
 	global_dev = NULL;
 
 	dev_info(&pdev->dev, "Unregistered lms2012-compat\n");
-
-	return 0;
 }
 
 static const struct of_device_id of_lms2012_compat_match[] = {

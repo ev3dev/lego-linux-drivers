@@ -2714,14 +2714,12 @@ static int d_pwm_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int d_pwm_remove(struct platform_device *pdev)
+static void d_pwm_remove(struct platform_device *pdev)
 {
 	Device2Exit();
 	Device1Exit();
 
 	pr_info("d_pwm removed\n");
-
-	return 0;
 }
 
 static struct platform_driver d_pwm_driver = {

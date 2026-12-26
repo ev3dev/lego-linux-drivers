@@ -2043,14 +2043,12 @@ static int d_uart_probe(struct platform_device *pdev)
 	return ret;
 }
 
-static int d_uart_remove(struct platform_device *pdev)
+static void d_uart_remove(struct platform_device *pdev)
 {
 	tty_unregister_ldisc(&d_uart_ldisc);
 	Device1Exit();
 
 	pr_info("d_uart removed\n");
-
-	return 0;
 }
 
 static struct platform_driver d_uart_driver = {
