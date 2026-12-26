@@ -30,9 +30,7 @@
  * @timer_mem_size: Size of timer memory.
  * @timer_irq: Timer interrupt for I2C callback.
  * @ehrpwm_irq: EHRPWM interrupt for sound callback.
- * @status_gpio: GPIO that is not physically connected that can be used to
- *	to generate interrupts so that the FIQ can notify external code
- *	that its status has changed.
+ * @notify_irq: Unused interrupt that the FIQ sets to pending to notify Linux.
  */
 struct legoev3_fiq_platform_data {
 	unsigned intc_mem_base;
@@ -45,7 +43,7 @@ struct legoev3_fiq_platform_data {
 	unsigned timer_mem_size;
 	unsigned timer_irq;
 	unsigned ehrpwm_irq;
-	int status_gpio;
+	unsigned notify_irq;
 };
 
 extern int legoev3_fiq_request_port(enum legoev3_input_port_id port_id,

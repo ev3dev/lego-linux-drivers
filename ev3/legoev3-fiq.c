@@ -23,7 +23,8 @@
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/platform_device.h>
-#include <linux/gpio.h>
+#include <linux/of.h>
+#include <linux/of_irq.h>
 
 #include <asm/io.h>
 #include <asm/fiq.h>
@@ -105,13 +106,13 @@ struct legoev3_fiq_data {
 	struct legoev3_fiq_ehrpwm_data ehrpwm_data;
 	struct platform_device *pdev;
 	struct fiq_handler fiq_handler;
-	struct legoev3_fiq_gpio status_gpio;
 	void __iomem *gpio_base;
 	void __iomem *intc_base;
 	void __iomem *ehrpwm_base;
 	int timer_irq;
 	int ehrpwm_irq;
-	int status_gpio_irq;
+	int notify_hwirq;
+	int notify_irq;
 	int port_req_flags;
 };
 
@@ -163,6 +164,17 @@ static inline void fiq_gpio_dir_out(struct legoev3_fiq_gpio *gpio, bool value)
 	dir = __raw_readl(legoev3_fiq_data->gpio_base + gpio->dir_reg);
 	dir &= ~gpio->reg_mask;
 	__raw_writel(dir, legoev3_fiq_data->gpio_base + gpio->dir_reg);
+}
+
+#define SISR 0x20 /* System Interrupt Status Indexed Set Register */
+/*
+ * Cause a normal interrupt. It stays pending until Linux handles it, so this is
+ * only needed once for each event.
+ */
+static inline void legoev3_fiq_notify(void)
+{
+	__raw_writel(legoev3_fiq_data->notify_hwirq,
+		     legoev3_fiq_data->intc_base + SISR);
 }
 
 #define SICR 0x24 /* System Interrupt Status Indexed Clear Register */
@@ -438,16 +450,11 @@ legoev3_fiq_timer_callback(struct legoev3_fiq_port_i2c_data *data)
 		 */
 		fiq_gpio_dir_in(&data->gpio[FIQ_I2C_PIN_SDA]);
 		data->transfer_state = TRANSFER_COMPLETE;
-		fallthrough;
+		legoev3_fiq_notify();
+		return FIQ_TIMER_NORESTART;
 
 	case TRANSFER_COMPLETE:
-		/*
-		 * Keep toggling the status gpio until the gpio irq handler
-		 * acks it by setting transfer_state to TRANSFER_IDLE.
-		 */
-		fiq_gpio_set_value(&legoev3_fiq_data->status_gpio,
-			!fiq_gpio_get_value(&legoev3_fiq_data->status_gpio));
-		break;
+		/* The irq handler changes this to TRANSFER_IDLE. */
 	case TRANSFER_IDLE:
 		return FIQ_TIMER_NORESTART;
 
@@ -489,12 +496,8 @@ static void legoev3_fiq_ehrpwm_callback(struct legoev3_fiq_ehrpwm_data *data)
 	{
 		data->callback_count =  0;
 		data->period_elapsed_flag = 1;
+		legoev3_fiq_notify();
 	}
-
-	/* toggle gpio to trigger callback */
-	if (data->period_elapsed_flag)
-		fiq_gpio_set_value(&legoev3_fiq_data->status_gpio,
-			!fiq_gpio_get_value(&legoev3_fiq_data->status_gpio));
 }
 
 static void legoev3_fiq_handler(void)
@@ -541,7 +544,7 @@ static void legoev3_fiq_set_gpio(int gpio_pin, struct legoev3_fiq_gpio *gpio)
 	gpio->reg_mask	= BIT(index + (bank & 1) * 16);
 }
 
-static irqreturn_t legoev3_fiq_gpio_irq_i2c_port_callback(int irq, void *port_data)
+static irqreturn_t legoev3_fiq_i2c_port_irq(int irq, void *port_data)
 {
 	struct legoev3_fiq_port_i2c_data *data = port_data;
 	int i;
@@ -552,7 +555,6 @@ static irqreturn_t legoev3_fiq_gpio_irq_i2c_port_callback(int irq, void *port_da
 		for (i = 0; i < data->num_msg; i++)
 			memcpy(&data->xfer_msgs[i], &data->msgs[i],
 			       sizeof(struct i2c_msg));
-		fiq_gpio_set_value(&legoev3_fiq_data->status_gpio, 0);
 		data->transfer_state = TRANSFER_IDLE;
 		if (data->complete)
 			data->complete(data->xfer_result, data->context);
@@ -589,14 +591,14 @@ int legoev3_fiq_request_port(enum legoev3_input_port_id port_id, int sda_pin,
 	legoev3_fiq_set_gpio(sda_pin, &data->gpio[FIQ_I2C_PIN_SDA]);
 	legoev3_fiq_set_gpio(scl_pin, &data->gpio[FIQ_I2C_PIN_SCL]);
 
-	ret = request_irq(legoev3_fiq_data->status_gpio_irq,
-			  legoev3_fiq_gpio_irq_i2c_port_callback,
+	ret = request_irq(legoev3_fiq_data->notify_irq,
+			  legoev3_fiq_i2c_port_irq,
 			  IRQF_TRIGGER_RISING | IRQF_SHARED,
 			  legoev3_fiq_data->pdev->name, data);
 	if (ret < 0) {
 		dev_err(&legoev3_fiq_data->pdev->dev,
 			"Unable to claim irq %d; error %d\n",
-			legoev3_fiq_data->status_gpio_irq, ret);
+			legoev3_fiq_data->notify_irq, ret);
 		return ret;
 	}
 
@@ -623,7 +625,7 @@ void legoev3_fiq_release_port(enum legoev3_input_port_id port_id)
 	data =  &legoev3_fiq_data->port_data[port_id];
 	data->transfer_state = TRANSFER_IDLE;
 	legoev3_fiq_data->port_req_flags &= ~BIT(port_id);
-	free_irq(legoev3_fiq_data->status_gpio_irq, data);
+	free_irq(legoev3_fiq_data->notify_irq, data);
 }
 EXPORT_SYMBOL_GPL(legoev3_fiq_release_port);
 
@@ -691,15 +693,14 @@ void legoev3_fiq_cancel_xfer(enum legoev3_input_port_id port_id)
 EXPORT_SYMBOL_GPL(legoev3_fiq_cancel_xfer);
 
 static irqreturn_t
-legoev3_fiq_gpio_irq_period_elapsed_callback(int irq, void *ehrpwm_data)
+legoev3_fiq_period_elapsed_irq(int irq, void *ehrpwm_data)
 {
 	struct legoev3_fiq_ehrpwm_data *data = ehrpwm_data;
 
 	local_fiq_disable();
-	if (data->period_elapsed) {
-		data->period_elapsed(data->period_elapsed_data);
+	if (data->period_elapsed_flag) {
 		data->period_elapsed_flag = 0;
-		fiq_gpio_set_value(&legoev3_fiq_data->status_gpio, 0);
+		data->period_elapsed(data->period_elapsed_data);
 	}
 	local_fiq_enable();
 
@@ -746,15 +747,15 @@ int legoev3_fiq_ehrpwm_request(void)
 		return -EBUSY;
 	legoev3_fiq_data->ehrpwm_data.requested_flag = 1;
 
-	err = request_irq(legoev3_fiq_data->status_gpio_irq,
-			  legoev3_fiq_gpio_irq_period_elapsed_callback,
+	err = request_irq(legoev3_fiq_data->notify_irq,
+			  legoev3_fiq_period_elapsed_irq,
 			  IRQF_TRIGGER_RISING | IRQF_SHARED,
 			  legoev3_fiq_data->pdev->name,
 			  &legoev3_fiq_data->ehrpwm_data);
 	if (err) {
 		dev_err(&legoev3_fiq_data->pdev->dev,
 			"Unable to claim irq %d; error %d\n",
-			legoev3_fiq_data->status_gpio_irq, err);
+			legoev3_fiq_data->notify_irq, err);
 		legoev3_fiq_data->ehrpwm_data.requested_flag = 0;
 		return err;
 	}
@@ -774,7 +775,7 @@ void legoev3_fiq_ehrpwm_release(void)
 		return;
 
 	legoev3_fiq_disable(legoev3_fiq_data->ehrpwm_irq);
-	free_irq(legoev3_fiq_data->status_gpio_irq,
+	free_irq(legoev3_fiq_data->notify_irq,
 		 &legoev3_fiq_data->ehrpwm_data);
 
 	local_fiq_disable();
@@ -829,6 +830,25 @@ void legoev3_fiq_ehrpwm_set_volume(int volume)
 	legoev3_fiq_data->ehrpwm_data.volume = volume;
 }
 EXPORT_SYMBOL_GPL(legoev3_fiq_ehrpwm_set_volume);
+
+/* Get the Linux number of an interrupt on the interrupt controller. */
+static int legoev3_fiq_map_notify_irq(int hwirq)
+{
+	struct of_phandle_args args = {
+		.np = of_find_compatible_node(NULL, NULL, "ti,cp-intc"),
+		.args_count = 1,
+		.args = { hwirq },
+	};
+	unsigned int irq;
+
+	if (!args.np)
+		return -ENODEV;
+
+	irq = irq_create_of_mapping(&args);
+	of_node_put(args.np);
+
+	return irq ?: -EINVAL;
+}
 
 #define TIM34 0x14 /* Timer Counter Register 34 */
 #define PRD34 0x1C /* Timer Period Register 34 */
@@ -899,41 +919,14 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 	fiq_data->timer_irq = pdata->timer_irq;
 	fiq_data->ehrpwm_irq = pdata->ehrpwm_irq;
 
-	ret = gpio_request(pdata->status_gpio, "fiq status");
-	if (!ret) {
-		/*
-		 * The FIQ changes this GPIO to cause an interrupt. gpiolib
-		 * does not allow an interrupt on an output, so request an
-		 * input here and only make it an output in the hardware below.
-		 */
-		ret = gpio_direction_input(pdata->status_gpio);
-	}
+	ret = legoev3_fiq_map_notify_irq(pdata->notify_irq);
 	if (ret < 0) {
-		if (ret != -EPROBE_DEFER) {
-			dev_err(&pdev->dev,
-				"Unable to request GPIO %d, error %d\n",
-				pdata->status_gpio, ret);
-		}
+		dev_err(&pdev->dev, "Unable to map interrupt %d, error %d\n",
+			pdata->notify_irq, ret);
 		return ret;
 	}
-	legoev3_fiq_set_gpio(pdata->status_gpio, &fiq_data->status_gpio);
-	/* 0 is output */
-	{
-		u32 dir = __raw_readl(fiq_data->gpio_base +
-				      fiq_data->status_gpio.dir_reg);
-		dir &= ~fiq_data->status_gpio.reg_mask;
-		__raw_writel(dir, fiq_data->gpio_base +
-			     fiq_data->status_gpio.dir_reg);
-	}
-
-	ret = gpio_to_irq(pdata->status_gpio);
-	if (ret < 0) {
-		dev_err(&pdev->dev,
-			"Unable to get irq number for GPIO %d, error %d\n",
-			pdata->status_gpio, ret);
-		goto err_gpio_to_irq;
-	}
-	fiq_data->status_gpio_irq = ret;
+	fiq_data->notify_hwirq = pdata->notify_irq;
+	fiq_data->notify_irq = ret;
 
 	ret = claim_fiq(&fiq_data->fiq_handler);
 	if (ret < 0)
@@ -954,8 +947,7 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 	return 0;
 
 err_claim_fiq:
-err_gpio_to_irq:
-	gpio_free(pdata->status_gpio);
+	irq_dispose_mapping(fiq_data->notify_irq);
 
 	return ret;
 }
