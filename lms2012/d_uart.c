@@ -1941,6 +1941,10 @@ static int d_uart_open(struct tty_struct *tty)
 	struct d_uart_ldisc_data *data = NULL;
 	int i;
 
+	/* Device1Init() has not run yet */
+	if (!Device1Lms2012Compat)
+		return -ENODEV;
+
 	for (i = 0; i < INPUTS; i++) {
 		const char *n1 = Device1Lms2012Compat->tty_names[i];
 		const char *n2 = dev_name(tty->dev);
@@ -2013,7 +2017,7 @@ static void d_uart_close(struct tty_struct *tty)
 
 static struct tty_ldisc_ops d_uart_ldisc = {
 	.name			= "n_d_uart",
-	.num			= N_D_UART,
+	.num			= N_DEVELOPMENT,
 	.open			= d_uart_open,
 	.close			= d_uart_close,
 	.ioctl			= tty_mode_ioctl,
@@ -2025,18 +2029,27 @@ static int d_uart_probe(struct platform_device *pdev)
 {
 	int ret;
 
-	ret = Device1Init(&pdev->dev);
-	if (ret)
-		return ret;
-
 	/*
 	 * Technically, this should be in module init, but since there is only
 	 * on device, it should be safe to register the line discipline here.
+	 *
+	 * This has to be done before Device1Init() creates the lms_uart device,
+	 * because that device starts ldattach. If N_DEVELOPMENT is not
+	 * registered yet, the kernel loads ev3_uart_sensor_ld instead.
+	 *
+	 * TODO: Use serdev instead of a line discipline. Then we do not need
+	 * the number or ldattach. ti_omapl_pru_suart has to get a device tree
+	 * node for each port first.
 	 */
 	ret = tty_register_ldisc(&d_uart_ldisc);
 	if (ret) {
 		pr_err("Could not register d_uart line discipline. (%d)\n", ret);
-		Device1Exit();
+		return ret;
+	}
+
+	ret = Device1Init(&pdev->dev);
+	if (ret) {
+		tty_unregister_ldisc(&d_uart_ldisc);
 		return ret;
 	}
 
