@@ -11,14 +11,7 @@
 #ifndef _LINUX_I2C_LEGOEV3_H
 #define _LINUX_I2C_LEGOEV3_H
 
-#ifdef LEGOEV3_DT
-/* Hack for including this file from /arch/arm/mach-davinci/legoev3-dt.c */
-struct nxt_i2c_sensor_platform_data {
-	void *in_port;
-};
-#else
 #include "../sensors/nxt_i2c_sensor.h"
-#endif
 
 enum legoev3_input_port_id {
 	EV3_PORT_IN1,

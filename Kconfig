@@ -10,6 +10,7 @@ if LEGO_DRIVERS
 menuconfig LEGOEV3_DRIVERS
 	tristate "LEGO MINDSTORMS EV3 support"
 	default y
+	select GPIO_SYSFS if ARCH_DAVINCI_DA850 && SYSFS
 	help
 	  This enables platform specific drivers for the LEGO MINDSTORMS EV3
 	  hardware.
@@ -26,7 +27,7 @@ config LEGOEV3_BOARD
 
 config LEGOEV3_FIQ
 	bool "FIQ backend for LEGO MINDSTORMS EV3 sound and I2C"
-	depends on MACH_DAVINCI_LEGOEV3
+	depends on ARCH_DAVINCI_DA850
 	depends on LEGO_DRIVERS=y # or it would not be linked
 	select FIQ
 	help
@@ -66,7 +67,7 @@ config LEGOEV3_PRU
 
 config LEGOEV3_SOUND
 	tristate "LEGO Mindstorms EV3 speaker driver"
-	depends on MACH_DAVINCI_LEGOEV3 && PWM_TIEHRPWM && LEGOEV3_FIQ
+	depends on ARCH_DAVINCI_DA850 && PWM_TIEHRPWM && LEGOEV3_FIQ
 	select SND_PCM
 	help
 	  Say Y here if you want to use the LEGO Mindstorms EV3 speaker.
