@@ -1075,7 +1075,7 @@ static void ev3_uart_write_wakeup(struct tty_struct *tty)
 
 static struct tty_ldisc_ops ev3_uart_ldisc = {
 	.name			= "n_legoev3",
-	.num			= N_LEGOEV3,
+	.num			= N_DEVELOPMENT,
 	.open			= ev3_uart_open,
 	.close			= ev3_uart_close,
 	.ioctl			= tty_mode_ioctl,
@@ -1095,7 +1095,7 @@ static int __init ev3_uart_init(void)
 		return err;
 	}
 
-	pr_info("Registered EV3 UART sensor line discipline. (%d)\n", N_LEGOEV3);
+	pr_info("Registered EV3 UART sensor line discipline. (%d)\n", N_DEVELOPMENT);
 
 	return 0;
 }
@@ -1110,4 +1110,4 @@ module_exit(ev3_uart_exit);
 MODULE_DESCRIPTION("LEGO MINDSTORMS EV3 sensor tty line discipline");
 MODULE_AUTHOR("David Lechner <david@lechnology.com>");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS_LDISC(N_LEGOEV3);
+MODULE_ALIAS_LDISC(N_DEVELOPMENT);
