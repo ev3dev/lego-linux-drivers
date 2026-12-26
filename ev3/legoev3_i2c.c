@@ -83,6 +83,17 @@ static int i2c_legoev3_probe(struct platform_device *pdev)
 	if (!pdata)
 		return -ENXIO;
 
+	/* The input port driver requests the SDA pin, so only request SCL here. */
+	ret = devm_gpio_request_one(&pdev->dev, pdata->scl_pin,
+				    GPIOF_OUT_INIT_HIGH, "i2c-scl");
+	if (ret)
+		return dev_err_probe(&pdev->dev, ret,
+				     "Requesting SCL pin failed\n");
+
+	ret = gpio_direction_output(pdata->sda_pin, 1);
+	if (ret)
+		return ret;
+
 	ret = -ENOMEM;
 	adap = kzalloc(sizeof(struct i2c_adapter), GFP_KERNEL);
 	if (!adap)
@@ -90,9 +101,6 @@ static int i2c_legoev3_probe(struct platform_device *pdev)
 	adata = kzalloc(sizeof(struct i2c_legoev3_algo_data), GFP_KERNEL);
 	if (!adata)
 		goto err_alloc_adata;
-
-	gpio_direction_output(pdata->sda_pin, 1);
-	gpio_direction_output(pdata->scl_pin, 1);
 
 	adata->pdata = pdata;
 
