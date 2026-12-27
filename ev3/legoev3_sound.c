@@ -83,7 +83,6 @@ struct snd_legoev3 {
 	struct input_dev	*input_dev;
 	struct snd_card		*card;
 	struct snd_pcm		*pcm;
-	struct work_struct	 disable_work;
 	struct hrtimer		 pcm_timer;
 	struct tasklet_struct	 pcm_period_tasklet;
 	unsigned int		 tone_frequency;
@@ -95,41 +94,17 @@ struct snd_legoev3 {
 #if IS_ENABLED(CONFIG_LEGOEV3_FIQ)
 	int			 fiq_err;
 #endif
-	bool			 requested_enabled;
-	bool			 is_enabled;
 };
 
 /*--- common functions ---*/
 
-static int snd_legoev3_enable(struct snd_legoev3 *chip)
+static void snd_legoev3_enable(struct snd_legoev3 *chip)
 {
-	chip->requested_enabled = true;
-	cancel_work_sync(&chip->disable_work);
 	gpiod_set_value(chip->ena_gpio, 1);
-	chip->is_enabled = true;
-
-	return 0;
-};
+}
 
 static void snd_legoev3_disable(struct snd_legoev3 *chip)
 {
-	chip->requested_enabled = false;
-	schedule_work(&chip->disable_work);
-}
-
-static void snd_legoev3_disable_work(struct work_struct *work)
-{
-	struct snd_legoev3 *chip =
-			container_of(work, struct snd_legoev3, disable_work);
-
-	/*
-	 * we can't call cancel_delayed_work_sync in atomic context, so we have
-	 * to manage race conditions ourselves.
-	 */
-	if (unlikely(chip->requested_enabled))
-		return;
-
-	chip->is_enabled = false;
 	gpiod_set_value(chip->ena_gpio, 0);
 }
 
@@ -624,7 +599,6 @@ static int snd_legoev3_create(struct snd_card *card, struct pwm_device *pwm,
 	chip->card = card;
 	chip->pwm = pwm;
 	chip->ena_gpio = gpio;
-	INIT_WORK(&chip->disable_work, snd_legoev3_disable_work);
 	hrtimer_setup(&chip->pcm_timer, snd_legoev3_pcm_timer_callback,
 		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
@@ -753,7 +727,6 @@ static void snd_legoev3_remove(struct platform_device *pdev)
 
 	/* make sure sound is off */
 	snd_legoev3_disable(chip);
-	cancel_work_sync(&chip->disable_work);
 	pwm_disable(chip->pwm);
 }
 
