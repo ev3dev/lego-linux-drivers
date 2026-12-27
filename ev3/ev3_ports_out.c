@@ -830,7 +830,7 @@ static int ev3_output_port_probe(struct platform_device *pdev)
 	}
 
 	INIT_WORK(&data->change_uevent_work, ev3_output_port_change_uevent_work);
-	INIT_WORK(&data->work, NULL);
+	INIT_WORK(&data->work, ev3_output_port_register_motor);
 
 	data->con_state = CON_STATE_INIT;
 
