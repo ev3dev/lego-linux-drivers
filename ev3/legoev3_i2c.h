@@ -21,8 +21,8 @@ enum legoev3_input_port_id {
 
 /**
  * struct i2c_legoev3_platform_data - Platform-dependent data for i2c-legoev3
- * @sda_pin: GPIO pin ID to use for SDA.
- * @scl_pin: GPIO pin ID to use for SCL.
+ * @sda_pin: Number of the SDA pin on the GPIO controller.
+ * @scl_pin: Number of the SCL pin on the GPIO controller.
  * @irq_pin: GPIO pin ID to use for triggering an IRQ from the FIQ context.
  * 	We can use the other pin 5 gpio on the input port since we know
  * 	it is not being used as long as we are using I2C.

@@ -14,7 +14,7 @@
  */
 
 #include <linux/i2c.h>
-#include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/slab.h>
@@ -99,22 +99,21 @@ static int i2c_legoev3_probe(struct platform_device *pdev)
 	struct i2c_legoev3_platform_data *pdata;
 	struct i2c_legoev3_algo_data *adata;
 	struct i2c_adapter *adap;
+	struct gpio_desc *scl;
 	int ret;
 
 	pdata = pdev->dev.platform_data;
 	if (!pdata)
 		return -ENXIO;
 
-	/* The input port driver requests the SDA pin, so only request SCL here. */
-	ret = devm_gpio_request_one(&pdev->dev, pdata->scl_pin,
-				    GPIOF_OUT_INIT_HIGH, "i2c-scl");
-	if (ret)
-		return dev_err_probe(&pdev->dev, ret,
+	/*
+	 * The input port driver requests the SDA pin. legoev3-fiq sets the
+	 * direction of that pin during a transfer.
+	 */
+	scl = devm_gpiod_get(&pdev->dev, "scl", GPIOD_OUT_HIGH);
+	if (IS_ERR(scl))
+		return dev_err_probe(&pdev->dev, PTR_ERR(scl),
 				     "Requesting SCL pin failed\n");
-
-	ret = gpio_direction_output(pdata->sda_pin, 1);
-	if (ret)
-		return ret;
 
 	ret = -ENOMEM;
 	adap = kzalloc(sizeof(struct i2c_adapter), GFP_KERNEL);

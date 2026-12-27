@@ -6,6 +6,7 @@
  */
 
 #include <linux/err.h>
+#include <linux/gpio/machine.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/of.h>
@@ -15,7 +16,7 @@
 #include "legoev3-fiq.h"
 #include "legoev3_i2c.h"
 
-/* Convert GPIO signal to GPIO pin number */
+/* Number of a GPIO on the GPIO controller, not a Linux GPIO number */
 #define GPIO_TO_PIN(bank, gpio)	(16 * (bank) + (gpio))
 
 /* The interrupts are numbers on the interrupt controller, not Linux IRQs. */
@@ -57,6 +58,22 @@ static const struct i2c_legoev3_platform_data legoev3_i2c_pdata[] __initconst = 
 	},
 };
 
+#define LEGOEV3_I2C_SCL_LOOKUP(_name, _dev_id, _pin)			\
+	GPIO_LOOKUP_SINGLE(_name, _dev_id, "1e26000.gpio", _pin, "scl",	\
+			   GPIO_ACTIVE_HIGH)
+
+LEGOEV3_I2C_SCL_LOOKUP(legoev3_in1_scl, "i2c-legoev3.3", GPIO_TO_PIN(1, 0));
+LEGOEV3_I2C_SCL_LOOKUP(legoev3_in2_scl, "i2c-legoev3.4", GPIO_TO_PIN(8, 3));
+LEGOEV3_I2C_SCL_LOOKUP(legoev3_in3_scl, "i2c-legoev3.5", GPIO_TO_PIN(1, 12));
+LEGOEV3_I2C_SCL_LOOKUP(legoev3_in4_scl, "i2c-legoev3.6", GPIO_TO_PIN(1, 11));
+
+static struct gpiod_lookup_table *legoev3_i2c_scl_lookups[] = {
+	&legoev3_in1_scl,
+	&legoev3_in2_scl,
+	&legoev3_in3_scl,
+	&legoev3_in4_scl,
+};
+
 static int __init legoev3_devices_init(void)
 {
 	struct platform_device *pdev;
@@ -72,6 +89,9 @@ static int __init legoev3_devices_init(void)
 	if (IS_ERR(pdev))
 		pr_warn("legoev3: registering the FIQ backend failed: %ld\n",
 			PTR_ERR(pdev));
+
+	gpiod_add_lookup_tables(legoev3_i2c_scl_lookups,
+				ARRAY_SIZE(legoev3_i2c_scl_lookups));
 
 	for (i = 0; i < ARRAY_SIZE(legoev3_i2c_pdata); i++) {
 		/* The number is also the I2C bus number, see ev3dev,i2c-adapter. */

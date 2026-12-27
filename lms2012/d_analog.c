@@ -24,6 +24,7 @@
 #include <linux/device.h>
 #include <linux/fs.h>
 #include <linux/gpio/consumer.h>
+#include <linux/gpio/driver.h>
 #include <linux/hrtimer.h>
 #include <linux/init.h>
 #include <linux/io.h>
@@ -236,7 +237,8 @@ static int SpiInit(void)
 		return -ENOMEM;
 
 	for (i = 0; i < ADC_SPI_PINS; i++) {
-		int Pin = desc_to_gpio(Device1Lms2012Compat->spi_pins->desc[i]);
+		struct gpio_desc *Desc = Device1Lms2012Compat->spi_pins->desc[i];
+		int Pin = desc_to_gpio(Desc) - gpiod_to_chip(Desc)->base;
 
 		SpiPin[i].Bank = GpioBase + GPIO_BANK(Pin / 32);
 		SpiPin[i].Mask = BIT(Pin % 32);

@@ -15,7 +15,6 @@
 
 #include <linux/device.h>
 #include <linux/err.h>
-#include <linux/gpio.h>
 #include <linux/ioport.h>
 #include <linux/module.h>
 #include <linux/of.h>

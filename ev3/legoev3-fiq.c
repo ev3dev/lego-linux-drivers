@@ -569,11 +569,10 @@ static irqreturn_t legoev3_fiq_i2c_port_irq(int irq, void *port_data)
  * legoev3_fiq_request_port - Requests ownership of the I2C backend for the
  *	specified port.
  * @port_id: The port identifier.
- * @sda_pin: The GPIO pin to use for the I2C data line. This GPIO should
- *	already be requested and set high by the calling code and not
- *	touched again until legoev3_fiq_release_port is called.
- * @scl_pin: The GPIO pin to use for the I2C clock line. Same notes apply
- *	as on the sda_pin.
+ * @sda_pin: Number of the I2C data pin on the GPIO controller. Nothing else may
+ *	change the pin during a transfer.
+ * @scl_pin: Number of the I2C clock pin on the GPIO controller. The pin should
+ *	already be requested and set high.
  *
  * Returns 0 if the port is available or -EBUSY if it has already be requested.
  */
