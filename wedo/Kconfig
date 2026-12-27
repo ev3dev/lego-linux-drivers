@@ -2,7 +2,7 @@
 
 menuconfig WEDO
 	tristate "LEGO WeDo support"
-	depends on USB
+	depends on USB_HID
 	select NEW_LEDS
 	select LEDS_CLASS
 	select LEGO_SENSORS

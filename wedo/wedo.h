@@ -17,7 +17,7 @@
 #ifndef _WEDO_H_
 #define _WEDO_H_
 
-#include <linux/usb.h>
+#include <linux/hid.h>
 
 #include <lego_port_class.h>
 #include <lego_sensor_class.h>
@@ -33,11 +33,11 @@ enum wedo_ports {
 #define WEDO_OUTPUT_BRAKE		0x80
 #define WEDO_OUTPUT_MAX_DUTY_CYCLE	127
 
-extern void wedo_hub_request_output_update(struct usb_interface *interface);
+extern void wedo_hub_request_output_update(struct hid_device *hdev);
 
 struct wedo_port_data;
 
-extern struct wedo_port_data *register_wedo_port(struct usb_interface *interface,
+extern struct wedo_port_data *register_wedo_port(struct hid_device *hdev,
 						 enum wedo_ports port_num);
 extern void unregister_wedo_port(struct wedo_port_data *wpd);
 
@@ -112,7 +112,7 @@ enum wedo_type_id {
 };
 
 struct wedo_port_data {
-	struct usb_interface *usb;
+	struct hid_device *hdev;
 	struct lego_port_device port;
 	struct wedo_sensor_data *sensor_data;
 	struct wedo_motor_data *motor_data;

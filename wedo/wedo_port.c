@@ -78,7 +78,7 @@ const struct wedo_id_info wedo_id_infos[] = {
 void wedo_port_update_output(struct wedo_port_data *wpd, signed char value)
 {
 	wpd->output = value;
-	wedo_hub_request_output_update(wpd->usb);
+	wedo_hub_request_output_update(wpd->hdev);
 }
 
 /*
@@ -440,7 +440,7 @@ struct lego_port_mode_info wedo_port_mode_info[] = {
 	 *
 	 *         /:  Bus 05.Port 1: Dev 1, Class=root_hub, Driver=ehci-pci/4p, 480M
 	 *             |__ Port 4: Dev 5, If 0, Class=Hub, Driver=hub/4p, 480M
-	 *                 |__ Port 2: Dev 6, If 0, Class=Human Interface Device, Driver=wedo, 1.5M
+	 *                 |__ Port 2: Dev 6, If 0, Class=Human Interface Device, Driver=usbhid, 1.5M
 	 *
 	 *    ...translates to ``usb5-4.2:1.0:wedo1``. You can see how ``Bus 05``,
 	 *    ``Port 4`` and ``Port 2`` result in ``5-4.2``. The last bit (configuration
@@ -479,7 +479,7 @@ static const char *wedo_port_get_status(void *context)
  * port devices for each hub.
  */
 
-struct wedo_port_data *register_wedo_port(struct usb_interface *interface,
+struct wedo_port_data *register_wedo_port(struct hid_device *hdev,
 					  enum wedo_ports port_num)
 {
 	struct wedo_port_data *wpd;
@@ -489,10 +489,10 @@ struct wedo_port_data *register_wedo_port(struct usb_interface *interface,
 	if (!wpd)
 		return ERR_PTR(-ENOMEM);
 
-	wpd->usb = interface;
+	wpd->hdev = hdev;
 	wpd->port.name = wedo_port_type.name;
 	snprintf(wpd->port.address, LEGO_NAME_SIZE, "usb%s:wedo%d",
-		 dev_name(&interface->dev), port_num + 1);
+		 dev_name(hdev->dev.parent), port_num + 1);
 	wpd->port.num_modes = 1;
 	wpd->port.supported_modes = LEGO_PORT_ALL_MODES;
 	wpd->port.mode_info = wedo_port_mode_info;
@@ -500,7 +500,7 @@ struct wedo_port_data *register_wedo_port(struct usb_interface *interface,
 	wpd->port.get_status = wedo_port_get_status;
 	wpd->port.dc_motor_ops = &wedo_motor_ops;
 	wpd->port.context = wpd;
-	err = lego_port_register(&wpd->port, &wedo_port_type, &interface->dev);
+	err = lego_port_register(&wpd->port, &wedo_port_type, &hdev->dev);
 	if (err) {
 		kfree(wpd);
 		return ERR_PTR(err);
