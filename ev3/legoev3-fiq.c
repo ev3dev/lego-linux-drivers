@@ -129,8 +129,9 @@ static struct legoev3_fiq_data *legoev3_fiq_data;
  * They cannot call any linux API functions. This is why we have our own
  * gpio and fiq ack functions.
  *
- * See set_fiq_c_handler in arch/arm/kernel/fiq.c for more details on
- * this and other important restrictions.
+ * They also cannot use memory from vmalloc() or be in a module, because an FIQ
+ * can come while Linux is switching page tables. Memory from kmalloc() and
+ * static variables of the kernel are fine.
  */
 
 static inline bool fiq_gpio_get_value(struct legoev3_fiq_gpio *gpio)
@@ -500,7 +501,7 @@ static void legoev3_fiq_ehrpwm_callback(struct legoev3_fiq_ehrpwm_data *data)
 	}
 }
 
-static void legoev3_fiq_handler(void)
+static void __used legoev3_fiq_handler(void)
 {
 	int irq = legoev3_fiq_get_irq();
 
@@ -878,6 +879,43 @@ static void legoev3_fiq_start_timer(void __iomem *base)
 	__raw_writel(TCR_ENAMODE34_PERIODIC, base + TCR);
 }
 
+/*
+ * The code for calling an FIQ handler in C was written by Andy Green
+ * <andy@openmoko.com>.
+ */
+
+/* The vector is at 0xffff001c. The space after it is unused. */
+#define FIQ_STACK_TOP	(0xffff001c + 256)
+
+#define HIEISR 0x34 /* Host Interrupt Enable Indexed Set Register */
+#define HIEISR_FIQ 0
+
+/* This is copied to the FIQ vector. The FIQ mode has its own r8. */
+static void __naked legoev3_fiq_vector(void)
+{
+	asm("mov	pc, r8");
+}
+
+static void __naked __used legoev3_fiq_entry(void)
+{
+	asm("stmdb	sp!, {r0-r12, lr}\n\t"
+	    "mov	fp, sp\n\t"
+	    "bl		legoev3_fiq_handler\n\t"
+	    "ldmia	sp!, {r0-r12, lr}\n\t"
+	    "subs	pc, lr, #4");
+}
+
+static void legoev3_fiq_set_handler(void)
+{
+	struct pt_regs regs = {
+		.ARM_r8 = (unsigned long)legoev3_fiq_entry,
+		.ARM_sp = FIQ_STACK_TOP,
+	};
+
+	set_fiq_handler(legoev3_fiq_vector, 4);
+	set_fiq_regs(&regs);
+}
+
 static int legoev3_fiq_probe(struct platform_device *pdev)
 {
 	struct legoev3_fiq_data *fiq_data;
@@ -931,7 +969,7 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 	ret = claim_fiq(&fiq_data->fiq_handler);
 	if (ret < 0)
 		goto err_claim_fiq;
-	set_fiq_c_handler(legoev3_fiq_handler);
+	legoev3_fiq_set_handler();
 
 	fiq_data->pdev = pdev;
 	legoev3_fiq_data = fiq_data;
@@ -942,7 +980,8 @@ static int legoev3_fiq_probe(struct platform_device *pdev)
 				FIQ_CHANNEL_TIMER);
 	legoev3_fiq_start_timer(timer_base);
 
-	cp_intc_fiq_enable();
+	/* The interrupt controller driver only enables the IRQ output. */
+	__raw_writel(HIEISR_FIQ, fiq_data->intc_base + HIEISR);
 
 	return 0;
 
