@@ -176,18 +176,13 @@ static int ti_pru_intc_irq_set_irqchip_state(struct irq_data *data,
 					     bool state)
 {
 	struct ti_pru_intc_data *intc = irq_data_get_irq_chip_data(data);
-	u32 reg, mask, val;
 
 	if (which != IRQCHIP_STATE_PENDING)
 		return -EINVAL;
-	
-	reg = TI_PRU_INTC_STATESETINT(data->hwirq / 32);
-	mask = BIT(data->hwirq % 32);
-	val = state ? ~0 : 0;
 
-	regmap_write_bits(intc->regmap, reg, mask, val);
-
-	return 0;
+	return regmap_write(intc->regmap,
+			    state ? TI_PRU_INTC_STATIDXSET : TI_PRU_INTC_STATIDXCLR,
+			    data->hwirq);
 }
 
 static int ti_pru_intc_map(struct irq_domain *d, unsigned int virq,
