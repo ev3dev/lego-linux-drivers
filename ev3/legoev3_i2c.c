@@ -42,21 +42,44 @@ static int i2c_legoev3_xfer(struct i2c_adapter *i2c_adap,
 			    struct i2c_msg *msgs, int num)
 {
 	struct i2c_legoev3_algo_data *adata = i2c_adap->algo_data;
-	int ret;
+	struct i2c_msg fiq_msgs[2];
+	int i, ret;
 
-	reinit_completion(&adata->done);
-	ret = legoev3_fiq_start_xfer(adata->pdata->port_id, msgs, num,
-				     i2c_legoev3_complete, adata);
-	if (ret < 0)
-		return ret;
+	if (num > ARRAY_SIZE(fiq_msgs))
+		return -EINVAL;
 
-	ret = wait_for_completion_timeout(&adata->done, i2c_adap->timeout);
-	if (!ret) {
-		legoev3_fiq_cancel_xfer(adata->pdata->port_id);
-		return -ETIMEDOUT;
+	/*
+	 * The FIQ cannot handle a page fault, so it must not use buffers in
+	 * vmalloc memory, such as the stack. What is safe for DMA is also safe
+	 * for the FIQ.
+	 */
+	for (i = 0; i < num; i++) {
+		fiq_msgs[i] = msgs[i];
+		fiq_msgs[i].buf = i2c_get_dma_safe_msg_buf(&msgs[i], 1);
+		if (!fiq_msgs[i].buf && msgs[i].len) {
+			ret = -ENOMEM;
+			goto out;
+		}
 	}
 
-	return adata->xfer_result;
+	reinit_completion(&adata->done);
+	ret = legoev3_fiq_start_xfer(adata->pdata->port_id, fiq_msgs, num,
+				     i2c_legoev3_complete, adata);
+	if (ret < 0)
+		goto out;
+
+	if (wait_for_completion_timeout(&adata->done, i2c_adap->timeout)) {
+		ret = adata->xfer_result;
+	} else {
+		legoev3_fiq_cancel_xfer(adata->pdata->port_id);
+		ret = -ETIMEDOUT;
+	}
+
+out:
+	while (i--)
+		i2c_put_dma_safe_msg_buf(fiq_msgs[i].buf, &msgs[i], ret > 0);
+
+	return ret;
 }
 
 static u32 i2c_legoev3_func(struct i2c_adapter *adap)
