@@ -723,15 +723,17 @@ static void snd_legoev3_remove(struct platform_device *pdev)
 {
 	struct snd_card *card = dev_get_drvdata(&pdev->dev);
 	struct snd_legoev3 *chip =  card->private_data;
+	struct gpio_desc *ena_gpio = chip->ena_gpio;
+	struct pwm_device *pwm = chip->pwm;
 
 	input_unregister_device(chip->input_dev);
-	input_free_device(chip->input_dev);
+	/* this also frees chip */
 	snd_card_free(card);
 	dev_set_drvdata(&pdev->dev, NULL);
 
 	/* make sure sound is off */
-	snd_legoev3_disable(chip);
-	pwm_disable(chip->pwm);
+	gpiod_set_value(ena_gpio, 0);
+	pwm_disable(pwm);
 }
 
 static const struct of_device_id of_snd_legoev3_match[] = {
