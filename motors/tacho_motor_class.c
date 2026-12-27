@@ -491,6 +491,9 @@ static ssize_t position_store(struct device *dev, struct device_attribute *attr,
 	if (err < 0)
 		return err;
 
+	/* The next run-to-rel-pos starts here, not at the old setpoint. */
+	tm->active_params.position_sp = position;
+
 	return size;
 }
 
