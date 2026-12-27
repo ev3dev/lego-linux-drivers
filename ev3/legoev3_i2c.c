@@ -89,11 +89,10 @@ static u32 i2c_legoev3_func(struct i2c_adapter *adap)
 	       I2C_FUNC_SMBUS_BLOCK_PROC_CALL;
 }
 
-const struct i2c_algorithm i2c_legoev3_algo = {
+static const struct i2c_algorithm i2c_legoev3_algo = {
 	.master_xfer	= i2c_legoev3_xfer,
 	.functionality	= i2c_legoev3_func,
 };
-EXPORT_SYMBOL_GPL(i2c_legoev3_algo);
 
 static int i2c_legoev3_probe(struct platform_device *pdev)
 {
@@ -128,7 +127,6 @@ static int i2c_legoev3_probe(struct platform_device *pdev)
 	adata->pdata = pdata;
 
 	adap->owner = THIS_MODULE;
-	adap->class = pdata->class;
 	adap->algo = &i2c_legoev3_algo;
 	adap->algo_data = adata;
 	adap->timeout = HZ; /* 1 second */

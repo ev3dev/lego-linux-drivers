@@ -37,20 +37,13 @@
 #include <linux/platform_device.h>
 #include <linux/workqueue.h>
 
-#ifdef CONFIG_LEGOEV3_I2C
-#include "legoev3_i2c.h"
-#endif
-
 #include <lego.h>
 #include <lego_port_class.h>
 
 #include "ev3_ports.h"
 #include "../sensors/ev3_analog_sensor.h"
 #include "../sensors/nxt_analog_sensor.h"
-
-#ifndef I2C_CLASS_LEGO
-#define I2C_CLASS_LEGO (1<<31)
-#endif
+#include "../sensors/nxt_i2c_sensor.h"
 
 #define INPUT_PORT_POLL_NS	10000000	/* 10 msec */
 #define SETTLE_CNT		2		/* 20 msec */
@@ -540,7 +533,7 @@ static void ev3_input_port_ev3_analog_cb(struct ev3_input_port_data *data)
 		data->port.notify_raw_data_func(data->port.notify_raw_data_context);
 }
 
-static int ev3_input_port_enable_i2c(struct ev3_input_port_data *data, unsigned int class)
+static int ev3_input_port_enable_i2c(struct ev3_input_port_data *data)
 {
 	int err;
 
@@ -549,9 +542,6 @@ static int ev3_input_port_enable_i2c(struct ev3_input_port_data *data, unsigned 
 		return err;
 
 	gpiod_set_value(data->buf_ena_gpio, 1);
-
-	data->i2c_adap->class = class;
-	i2c_adapter_probe(data->i2c_adap);
 
 	data->i2c_enabled = true;
 
@@ -566,7 +556,6 @@ static void ev3_input_port_disable_i2c(struct ev3_input_port_data *data)
 
 	data->i2c_enabled = false;
 
-	i2c_adapter_remove_probed(data->i2c_adap);
 	pinctrl_select_state(data->pinctrl, data->pinctrl_default);
 	gpiod_set_value(data->buf_ena_gpio, 0);
 }
@@ -613,7 +602,11 @@ static void ev3_input_port_register_sensor(struct work_struct *work)
 {
 	struct ev3_input_port_data *data =
 			container_of(work, struct ev3_input_port_data, work);
+	struct nxt_i2c_host_platform_data host_pdata;
 	struct lego_device *new_sensor;
+	void *pdata = NULL;
+	size_t pdata_size = 0;
+	int err;
 
 	if (data->sensor_type == SENSOR_NONE
 	    || data->sensor_type == SENSOR_ERR
@@ -635,11 +628,19 @@ static void ev3_input_port_register_sensor(struct work_struct *work)
 	case SENSOR_NXT_I2C:
 		/* Give the sensor time to boot */
 		msleep(1000);
-		ev3_input_port_enable_i2c(data, I2C_CLASS_LEGO);
+		err = ev3_input_port_enable_i2c(data);
+		if (err) {
+			dev_err(&data->port.dev,
+				"Could not enable I2C on port %s. (%d)\n",
+				dev_name(&data->port.dev), err);
+			return;
+		}
+		host_pdata.adapter = data->i2c_adap;
+		pdata = &host_pdata;
+		pdata_size = sizeof(host_pdata);
 		/*
-		 * I2C sensors are handled by the i2c stack, so we are just
-		 * kicking the i2c adapter so that it doesn't break the
-		 * automatic detection.
+		 * The nxt-i2c-host driver looks for the sensor and adds it to
+		 * the I2C adapter.
 		 */
 		break;
 	case SENSOR_EV3_UART:
@@ -658,7 +659,7 @@ static void ev3_input_port_register_sensor(struct work_struct *work)
 	new_sensor = lego_device_register(
 		ev3_input_port_sensor_table[data->sensor_type_id],
 		&ev3_input_port_sensor_types[data->sensor_type],
-		&data->port, NULL, 0);
+		&data->port, pdata, pdata_size);
 	if (IS_ERR(new_sensor)) {
 		dev_err(&data->port.dev,
 			"Could not register sensor on port %s. (%ld)\n",
@@ -971,7 +972,7 @@ static int ev3_input_port_set_mode(void *context, u8 mode)
 	case EV3_INPUT_PORT_MODE_OTHER_I2C:
 		data->sensor_type = SENSOR_NONE;
 		data->sensor_type_id = SENSOR_TYPE_ID_UNKNOWN;
-		ev3_input_port_enable_i2c(data, 0);
+		ev3_input_port_enable_i2c(data);
 		ev3_input_port_set_pin1_gpio(data, LEGO_PORT_GPIO_HIGH);
 		break;
 	case EV3_INPUT_PORT_MODE_EV3_ANALOG:
@@ -1059,9 +1060,6 @@ static int ev3_input_port_probe(struct platform_device *pdev)
 {
 	struct ev3_input_port_data *data;
 	struct iio_channel *cb_chans;
-#ifdef CONFIG_LEGOEV3_I2C
-	struct i2c_legoev3_platform_data *i2c_pdata;
-#endif
 	int err, i;
 	int pin1_channel = -1;
 	int pin6_channel = -1;
@@ -1197,12 +1195,6 @@ static int ev3_input_port_probe(struct platform_device *pdev)
 		err = -EPROBE_DEFER;
 		goto err_stop_iio_cb;
 	}
-
-#ifdef CONFIG_LEGOEV3_I2C
-	/* ugly hack to fix regression with I2C lego-sensor address prefix */
-	i2c_pdata = data->i2c_adap->dev.platform_data;
-	i2c_pdata->sensor_platform_data.in_port = &data->port;
-#endif
 
 	data->port.name = ev3_input_port_type.name;
 	snprintf(data->port.address, LEGO_NAME_SIZE, "%s", dev_name(&pdev->dev));

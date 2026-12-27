@@ -40,6 +40,15 @@ struct nxt_i2c_sensor_platform_data {
 };
 
 /**
+ * struct nxt_i2c_host_platform_data
+ *
+ * @adapter: The I2C adapter to search for sensors.
+ */
+struct nxt_i2c_host_platform_data {
+	struct i2c_adapter *adapter;
+};
+
+/**
  * struct nxt_i2c_sensor_ops
  *
  * If these functions need private data, they should use callback_data

@@ -46,17 +46,10 @@
 #include <linux/i2c.h>
 #include <linux/workqueue.h>
 
+#include <lego.h>
 #include <lego_sensor_class.h>
 
 #include "nxt_i2c_sensor.h"
-
-#if defined(CONFIG_LEGOEV3_I2C) || defined(CONFIG_LEGOEV3_I2C_MODULE)
-#include "../ev3/legoev3_i2c.h"
-#endif
-
-#ifndef I2C_CLASS_LEGO
-#define I2C_CLASS_LEGO (1<<31)
-#endif
 
 static u16 default_poll_ms = 100;
 module_param(default_poll_ms, ushort, 0644);
@@ -385,18 +378,6 @@ static int nxt_i2c_sensor_detect(struct i2c_client *client,
 	int ret, i;
 	int tries = 2;
 
-	if (!allow_autodetect)
-		return -ENODEV;
-
-#if defined(CONFIG_LEGOEV3_I2C) || defined(CONFIG_LEGOEV3_I2C_MODULE)
-	if (!info->platform_data && client->adapter->algo == &i2c_legoev3_algo) {
-		struct i2c_legoev3_platform_data *apdata =
-					client->adapter->dev.platform_data;
-
-		info->platform_data = &apdata->sensor_platform_data;
-	}
-#endif
-
 	/*
 	 * NXT Power Storage and Temperature sensor detection are handled here.
 	 *
@@ -481,13 +462,132 @@ struct i2c_driver nxt_i2c_sensor_driver = {
 	.id_table	= nxt_i2c_sensor_id_table,
 	.probe		= nxt_i2c_sensor_probe,
 	.remove		= nxt_i2c_sensor_remove,
-	.class		= I2C_CLASS_LEGO,
-	.detect		= nxt_i2c_sensor_detect,
-	.address_list	= I2C_ADDRS(0x01, 0x02, 0x03, 0x08, 0x0a, 0x0c, 0x11, 0x15,
-				    0x18, 0x4c, 0x50, 0x51, 0x52, 0x58),
 };
-module_i2c_driver(nxt_i2c_sensor_driver);
 EXPORT_SYMBOL_GPL(nxt_i2c_sensor_driver);
+
+/*
+ * An input port registers an nxt-i2c-host device when an I2C sensor is plugged
+ * in. We search for the sensor here and not with the detect function of the I2C
+ * driver, because Linux does not call that for hot-plugged devices or for
+ * reserved addresses, and many sensors use a reserved address.
+ */
+
+static const unsigned short nxt_i2c_host_addrs[] = {
+	0x01, 0x02, 0x03, 0x08, 0x0a, 0x0c, 0x11, 0x15,
+	0x18, 0x4c, 0x50, 0x51, 0x52, 0x58,
+};
+
+struct nxt_i2c_host {
+	struct nxt_i2c_sensor_platform_data sensor_pdata;
+	struct i2c_client *sensors[ARRAY_SIZE(nxt_i2c_host_addrs)];
+};
+
+static int nxt_i2c_host_match_addr(struct device *dev, void *addr)
+{
+	struct i2c_client *client = i2c_verify_client(dev);
+
+	return client && client->addr == *(unsigned short *)addr;
+}
+
+static struct i2c_client *nxt_i2c_host_find_sensor(struct nxt_i2c_host *host,
+						   struct i2c_adapter *adapter,
+						   unsigned short addr)
+{
+	struct i2c_board_info info = {
+		.addr = addr,
+		.platform_data = &host->sensor_pdata,
+	};
+	struct i2c_client *client;
+	int err;
+
+	/* Skip devices that were added by hand. */
+	if (device_for_each_child(&adapter->dev, &addr, nxt_i2c_host_match_addr))
+		return NULL;
+
+	client = kzalloc(sizeof(*client), GFP_KERNEL);
+	if (!client)
+		return NULL;
+
+	client->adapter = adapter;
+	client->addr = addr;
+	err = nxt_i2c_sensor_detect(client, &info);
+	kfree(client);
+	if (err)
+		return NULL;
+
+	client = i2c_new_client_device(adapter, &info);
+
+	return IS_ERR(client) ? NULL : client;
+}
+
+static int nxt_i2c_host_probe(struct lego_device *ldev)
+{
+	struct nxt_i2c_host_platform_data *pdata = ldev->dev.platform_data;
+	struct nxt_i2c_host *host;
+	int i;
+
+	if (!pdata)
+		return -EINVAL;
+
+	host = devm_kzalloc(&ldev->dev, sizeof(*host), GFP_KERNEL);
+	if (!host)
+		return -ENOMEM;
+
+	host->sensor_pdata.in_port = ldev->port;
+	dev_set_drvdata(&ldev->dev, host);
+
+	if (!allow_autodetect)
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(nxt_i2c_host_addrs); i++)
+		host->sensors[i] = nxt_i2c_host_find_sensor(host, pdata->adapter,
+							    nxt_i2c_host_addrs[i]);
+
+	return 0;
+}
+
+static int nxt_i2c_host_remove(struct lego_device *ldev)
+{
+	struct nxt_i2c_host *host = dev_get_drvdata(&ldev->dev);
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(host->sensors); i++)
+		i2c_unregister_device(host->sensors[i]);
+
+	return 0;
+}
+
+static struct lego_device_driver nxt_i2c_host_driver = {
+	.probe = nxt_i2c_host_probe,
+	.remove = nxt_i2c_host_remove,
+	.driver = {
+		.name = "nxt-i2c-host",
+		.owner = THIS_MODULE,
+	},
+};
+
+static int __init nxt_i2c_sensor_init(void)
+{
+	int err;
+
+	err = i2c_add_driver(&nxt_i2c_sensor_driver);
+	if (err)
+		return err;
+
+	err = lego_device_driver_register(&nxt_i2c_host_driver);
+	if (err)
+		i2c_del_driver(&nxt_i2c_sensor_driver);
+
+	return err;
+}
+module_init(nxt_i2c_sensor_init);
+
+static void __exit nxt_i2c_sensor_exit(void)
+{
+	lego_device_driver_unregister(&nxt_i2c_host_driver);
+	i2c_del_driver(&nxt_i2c_sensor_driver);
+}
+module_exit(nxt_i2c_sensor_exit);
 
 MODULE_DESCRIPTION("LEGO MINDSTORMS NXT I2C sensor device driver");
 MODULE_AUTHOR("David Lechner <david@lechnology.com>");
