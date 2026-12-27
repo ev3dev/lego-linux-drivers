@@ -319,15 +319,16 @@ static void nxt_i2c_sensor_remove(struct i2c_client *client)
 {
 	struct nxt_i2c_sensor_data *data = i2c_get_clientdata(client);
 
-	if (data->info->ops && data->info->ops->remove_cb)
-		data->info->ops->remove_cb(data);
-	data->poll_ms = 0;
+	/* After this, user space cannot start the timer again. */
+	unregister_lego_sensor(&data->sensor);
 	hrtimer_cancel(&data->poll_timer);
 	cancel_work_sync(&data->poll_work);
+	/* This frees data that polling and the sysfs attributes use. */
+	if (data->info->ops && data->info->ops->remove_cb)
+		data->info->ops->remove_cb(data);
 	if (data->in_port && data->in_port->nxt_i2c_ops)
 		data->in_port->nxt_i2c_ops->set_pin1_gpio(data->in_port->context,
 							  LEGO_PORT_GPIO_FLOAT);
-	unregister_lego_sensor(&data->sensor);
 	kfree(data->sensor.mode_info);
 	kfree(data);
 }

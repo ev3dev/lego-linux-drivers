@@ -61,7 +61,7 @@ struct nxt_i2c_host_platform_data {
  * @send_cmd_post_cb: Called after the command has been sent
  * @poll_cb: Called after the sensor has been polled.
  * @probe_cb: Called at the end of the driver probe function.
- * @remove_cb: Called at the beginning of the driver remove function.
+ * @remove_cb: Called in the driver remove function after polling has stopped.
  */
 struct nxt_i2c_sensor_ops {
 	int (*set_mode_pre_cb)(struct nxt_i2c_sensor_data *data, u8 mode);
