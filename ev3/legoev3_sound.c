@@ -551,7 +551,7 @@ static int snd_legoev3_pcm_volume_control_put(struct snd_kcontrol *kcontrol,
 	if (newValue > MAX_VOLUME)
 		newValue = MAX_VOLUME;
 
-	if (chip->tone_volume != newValue) {
+	if (chip->pcm_volume != newValue) {
 		chip->pcm_volume = newValue;
 
 		/* if PCM playback is running, apply volume */
