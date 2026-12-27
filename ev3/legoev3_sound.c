@@ -88,6 +88,7 @@ struct snd_legoev3 {
 	unsigned int		 tone_frequency;
 	unsigned int		 tone_volume;
 	ktime_t			 pcm_timer_period;
+	int			 pcm_pwm_period;
 	size_t			 pcm_playback_ptr;
 	unsigned int		 pcm_callback_count;
 	unsigned int		 pcm_volume;
@@ -323,6 +324,7 @@ static int snd_legoev3_pcm_playback_open(struct snd_pcm_substream *substream)
 	err = pwm_config(chip->pwm, PCM_PWM_PERIOD / 2, PCM_PWM_PERIOD);
 	if (err < 0)
 		return err;
+	chip->pcm_pwm_period = PCM_PWM_PERIOD;
 
 	runtime->hw = snd_legoev3_playback_hw;
 	tasklet_init(&chip->pcm_period_tasklet, snd_legoev3_period_elapsed_tasklet,
@@ -388,6 +390,7 @@ static int snd_legoev3_pcm_prepare(struct snd_pcm_substream *substream)
 
 		period = NSEC_PER_SEC / (substream->runtime->rate * int_period);
 		pwm_config(chip->pwm, period / 2, period);
+		chip->pcm_pwm_period = period;
 		legoev3_fiq_ehrpwm_prepare(substream,
 					   chip->pcm_volume,
 					   int_period,
@@ -402,6 +405,7 @@ static int snd_legoev3_pcm_prepare(struct snd_pcm_substream *substream)
 static int snd_legoev3_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
 {
 	struct snd_legoev3 *chip = snd_pcm_substream_chip(substream);
+	int err;
 
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
@@ -411,6 +415,12 @@ static int snd_legoev3_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
 		if (legoev3_fiq_ehrpwm_int_is_enabled())
 			return -EBUSY;
 #endif
+		/* A beep could have changed the PWM since prepare. */
+		err = snd_legoev3_set_pwm(chip, chip->pcm_pwm_period / 2,
+					  chip->pcm_pwm_period);
+		if (err < 0)
+			return err;
+
 		snd_legoev3_enable(chip);
 		chip->pcm_timer_period = ktime_set(0,
 				NSEC_PER_SEC / substream->runtime->rate);
