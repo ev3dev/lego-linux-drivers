@@ -144,6 +144,10 @@ static int snd_legoev3_do_tone(struct snd_legoev3 *chip, int hz)
 	/* check if PCM playback is active */
 	if (hrtimer_is_queued(&chip->pcm_timer))
 		return -EBUSY;
+#if IS_ENABLED(CONFIG_LEGOEV3_FIQ)
+	if (legoev3_fiq_ehrpwm_int_is_enabled())
+		return -EBUSY;
+#endif
 
 	if (hz <= 0) {
 		err = snd_legoev3_set_pwm(chip, 0, pwm_get_period(chip->pwm));
