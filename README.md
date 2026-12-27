@@ -11,6 +11,21 @@ Follow the links for more information.
 
 You can also browse the online [documentation].
 
+Kernel configuration
+--------------------
+
+`ev3dev_defconfig` is the configuration of the ev3dev kernel for the EV3. To use
+it, run this in the kernel source:
+
+    make ARCH=arm KCONFIG_ALLCONFIG=drivers/lego/ev3dev_defconfig alldefconfig
+
+To save changes:
+
+    make ARCH=arm savedefconfig
+    mv defconfig drivers/lego/ev3dev_defconfig
+
+With `O=<dir>`, the `defconfig` file is in that folder instead.
+
 [ev3dev project]: http://www.ev3dev.org
 [ev3dev kernel]: https://github.com/ev3dev/ev3dev-kernel
 [dkms package]: https://github.com/ev3dev/lego-linux-drivers-dkms
