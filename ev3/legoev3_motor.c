@@ -168,6 +168,7 @@ static int __legoev3_motor_stop(struct legoev3_motor_data *ev3_tm,
 	ev3_tm->hold_pid_ena = false;
 	ev3_tm->stalled = false;
 	ev3_tm->stalling = false;
+	ev3_tm->ramping = false;
 	ev3_tm->duty_cycle = 0;
 	/*
 	 * Reset the PID terms here to avoid having these terms influence the
