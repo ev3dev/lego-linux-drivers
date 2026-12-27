@@ -382,6 +382,7 @@ static int legoev3_motor_get_position(void *context, int *position)
 static int legoev3_motor_set_position(void *context, int position)
 {
 	struct legoev3_motor_data *ev3_tm = context;
+	int position_offset;
 	int ret = 0;
 
 	refresh_and_lock(ev3_tm);
@@ -391,7 +392,10 @@ static int legoev3_motor_set_position(void *context, int position)
 		goto out;
 	}
 
-	ev3_tm->position_offset = position - ev3_tm->position;
+	position_offset = position - ev3_tm->position;
+	/* keep holding at the same place */
+	ev3_tm->hold_pid.setpoint += position_offset - ev3_tm->position_offset;
+	ev3_tm->position_offset = position_offset;
 	ev3_tm->position_sp = position;
 
 out:
