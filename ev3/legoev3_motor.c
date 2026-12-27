@@ -379,23 +379,25 @@ static int legoev3_motor_get_position(void *context, int *position)
 	return 0;
 }
 
-static int legoev3_motor_get_state(void *context);
-
 static int legoev3_motor_set_position(void *context, int position)
 {
 	struct legoev3_motor_data *ev3_tm = context;
-
-	if (legoev3_motor_get_state(ev3_tm) & TM_STATE_RUNNING)
-		return -EBUSY;
+	int ret = 0;
 
 	refresh_and_lock(ev3_tm);
+
+	if (ev3_tm->state == STATE_RUNNING) {
+		ret = -EBUSY;
+		goto out;
+	}
 
 	ev3_tm->position_offset = position - ev3_tm->position;
 	ev3_tm->position_sp = position;
 
+out:
 	up_write(&ev3_tm->lock);
 
-	return 0;
+	return ret;
 }
 
 static int legoev3_motor_get_duty_cycle(void *context,
