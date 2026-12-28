@@ -138,7 +138,7 @@ static int ev3_ports_probe(struct platform_device *pdev)
 	err = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
 	if (err < 0) {
 		dev_err(&pdev->dev, "Error populating children.\n");
-		return -err;
+		return err;
 	}
 
 	return 0;
