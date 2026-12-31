@@ -165,6 +165,7 @@ enum ev3_uart_info_flags {
  * @in_port: The input port device associated with this tty.
  * @sensor: The lego-sensor class structure for the sensor.
  * @change_bitrate_work: Used to change the baud rate after a delay.
+ * @connect_work: Finishes the connection after the sensor has sent its info.
  * @keep_alive_timer: Sends a NACK every 100usec when a sensor is connected.
  * @keep_alive_tasklet: Does the actual sending of the NACK.
  * @set_mode_completion: Used to block until confirmation has been received from
@@ -196,6 +197,7 @@ enum ev3_uart_info_flags {
  * 	since last watchdog timeout.
  * @closing: Flag to indicate that we are closing the connection and any data
  * 	received should be ignored.
+ * @connecting: The baud rate is about to change, so received data is ignored.
  */
 struct ev3_uart_port_data {
 	char device_name[LEGO_NAME_SIZE + 1];
@@ -203,6 +205,7 @@ struct ev3_uart_port_data {
 	struct lego_port_device *in_port;
 	struct lego_sensor_device sensor;
 	struct work_struct change_bitrate_work;
+	struct work_struct connect_work;
 	struct hrtimer keep_alive_timer;
 	struct tasklet_struct keep_alive_tasklet;
 	struct completion set_mode_completion;
@@ -226,6 +229,7 @@ struct ev3_uart_port_data {
 	unsigned info_done:1;
 	unsigned data_rec:1;
 	unsigned closing:1;
+	bool connecting;
 };
 
 static u8 ev3_uart_set_msg_hdr(u8 type, const unsigned long size, u8 cmd)
@@ -282,7 +286,7 @@ static int ev3_uart_set_mode(void *context, const u8 mode)
 		return -ENODEV;
 
 	port = tty->disc_data;
-	if (!port->synced || !port->info_done)
+	if (!port->synced || !port->info_done || READ_ONCE(port->connecting))
 		return -ENODEV;
 	if (mode >= port->sensor.num_modes)
 		return -EINVAL;
@@ -321,9 +325,12 @@ static ssize_t ev3_uart_direct_write(void *context, char *data, loff_t off,
 				     size_t count)
 {
 	struct tty_struct *tty = context;
+	struct ev3_uart_port_data *port = tty->disc_data;
 	char uart_data[EV3_UART_MAX_MESSAGE_SIZE];
 	int size, i, err;
 
+	if (READ_ONCE(port->connecting))
+		return -ENODEV;
 	if (off != 0 || count > EV3_UART_MAX_DATA_SIZE)
 		return -EINVAL;
 	if (count == 0)
@@ -377,6 +384,7 @@ static void ev3_uart_change_bitrate(struct ev3_uart_port_data *port)
 	if (port->tty->ops->set_termios)
 		port->tty->ops->set_termios(port->tty, &old_termios);
 	up_write(&port->tty->termios_rwsem);
+	WRITE_ONCE(port->connecting, false);
 	if (port->info_done) {
 		hrtimer_start(&port->keep_alive_timer, ktime_set(0, 1000000),
 			      HRTIMER_MODE_REL);
@@ -386,32 +394,44 @@ static void ev3_uart_change_bitrate(struct ev3_uart_port_data *port)
 	}
 }
 
-static void ev3_uart_send_ack(struct ev3_uart_port_data *port)
+static void ev3_uart_register_sensor(struct ev3_uart_port_data *port)
 {
 	int err;
 
-	ev3_uart_write_byte(port->tty, EV3_UART_SYS_ACK);
-	if (!port->sensor.context && port->type_id <= EV3_UART_TYPE_MAX) {
-		port->sensor.context = port->tty;
-		err = register_lego_sensor(&port->sensor, port->tty->dev);
-		if (err < 0) {
-			port->sensor.context = NULL;
-			if (port->in_port) {
-				put_device(&port->in_port->dev);
-				port->in_port = NULL;
-			}
-			dev_err(port->tty->dev,
-				"Could not register UART sensor on tty %s",
-				port->tty->name);
-			return;
+	port->sensor.context = port->tty;
+	err = register_lego_sensor(&port->sensor, port->tty->dev);
+	if (err < 0) {
+		port->sensor.context = NULL;
+		if (port->in_port) {
+			put_device(&port->in_port->dev);
+			port->in_port = NULL;
 		}
-	} else {
+		dev_err(port->tty->dev,
+			"Could not register UART sensor on tty %s",
+			port->tty->name);
+	}
+}
+
+/*
+ * The sensor starts over if the ACK or the change of the baud rate comes too
+ * late. So this has a high priority, and everything that can wait comes after it.
+ */
+static void ev3_uart_connect_work(struct work_struct *work)
+{
+	struct ev3_uart_port_data *port = container_of(work,
+				struct ev3_uart_port_data, connect_work);
+
+	fsleep(10000);
+	ev3_uart_write_byte(port->tty, EV3_UART_SYS_ACK);
+	/* One byte takes 4.2 ms at 2400 baud. */
+	fsleep(4500);
+	ev3_uart_change_bitrate(port);
+
+	if (!port->sensor.context && port->type_id <= EV3_UART_TYPE_MAX)
+		ev3_uart_register_sensor(port);
+	else
 		dev_err(port->tty->dev, "Reconnected due to: %s\n",
 			port->last_err);
-	}
-
-	mdelay(4);
-	ev3_uart_change_bitrate(port);
 }
 
 static void ev3_uart_change_bitrate_work(struct work_struct *work)
@@ -465,6 +485,9 @@ static size_t ev3_uart_receive_buf2(struct tty_struct *tty,
 	u8 message[EV3_UART_MAX_MESSAGE_SIZE];
 	int i, speed, pos;
 	u8 cmd, cmd2, type, mode, msg_type, msg_size, chksum;
+
+	if (READ_ONCE(port->connecting))
+		return count;
 
 	if (fp) {
 		switch (*fp) {
@@ -684,9 +707,8 @@ static size_t ev3_uart_receive_buf2(struct tty_struct *tty,
 				}
 
 				port->info_done = 1;
-
-				mdelay(10);
-				ev3_uart_send_ack(port);
+				WRITE_ONCE(port->connecting, true);
+				queue_work(system_highpri_wq, &port->connect_work);
 
 				return count;
 			}
@@ -1002,6 +1024,7 @@ static int ev3_uart_open(struct tty_struct *tty)
 	port->sensor.set_mode = ev3_uart_set_mode;
 	port->sensor.direct_write = ev3_uart_direct_write;
 	INIT_WORK(&port->change_bitrate_work, ev3_uart_change_bitrate_work);
+	INIT_WORK(&port->connect_work, ev3_uart_connect_work);
 	hrtimer_setup(&port->keep_alive_timer, ev3_uart_keep_alive_timer_callback,
 		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	tasklet_init(&port->keep_alive_tasklet, ev3_uart_send_keep_alive,
@@ -1057,6 +1080,7 @@ static void ev3_uart_close(struct tty_struct *tty)
 	if (!completion_done(&port->set_mode_completion))
 		complete(&port->set_mode_completion);
 
+	cancel_work_sync(&port->connect_work);
 	cancel_work_sync(&port->change_bitrate_work);
 	hrtimer_cancel(&port->keep_alive_timer);
 	tasklet_kill(&port->keep_alive_tasklet);
