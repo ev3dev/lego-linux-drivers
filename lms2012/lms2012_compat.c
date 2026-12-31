@@ -285,8 +285,9 @@ static int lms2012_compat_probe(struct platform_device *pdev)
 			return PTR_ERR(lms->out_pwms[i]);
 		}
 		/* This applies device tree settings, like polarity */
-		pwm_apply_args(lms->out_pwms[i]);
 		pwm_init_state(lms->out_pwms[i], &lms->out_pwm_states[i]);
+		lms->out_pwm_states[i].enabled = false;
+		pwm_apply_might_sleep(lms->out_pwms[i], &lms->out_pwm_states[i]);
 	}
 
 	platform_set_drvdata(pdev, lms);

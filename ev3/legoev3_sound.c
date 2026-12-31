@@ -640,6 +640,7 @@ static int snd_legoev3_probe(struct platform_device *pdev)
 	struct snd_card *card;
 	struct gpio_desc *ena_gpio;
 	struct pwm_device *pwm;
+	struct pwm_state pwm_state;
 	const char *label;
 	int err;
 
@@ -661,12 +662,12 @@ static int snd_legoev3_probe(struct platform_device *pdev)
 		return err;
 	}
 
-	pwm_apply_args(pwm);
-
 	/* This lets us set the pwm duty cycle in an atomic context */
 	pm_runtime_irq_safe(pwmchip_parent(pwm->chip));
 
-	err = pwm_enable(pwm);
+	pwm_init_state(pwm, &pwm_state);
+	pwm_state.enabled = true;
+	err = pwm_apply_might_sleep(pwm, &pwm_state);
 	if (err < 0) {
 		dev_err(&pdev->dev, "Failed to enable pwm!\n");
 		return err;

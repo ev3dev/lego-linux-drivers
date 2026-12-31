@@ -729,6 +729,7 @@ static void ev3_output_port_debug_init(struct ev3_output_port_data *data)
 static int ev3_output_port_probe(struct platform_device *pdev)
 {
 	struct ev3_output_port_data *data;
+	struct pwm_state pwm_state;
 	int err;
 
 	data = devm_kzalloc(&pdev->dev, sizeof(*data), GFP_KERNEL);
@@ -799,9 +800,9 @@ static int ev3_output_port_probe(struct platform_device *pdev)
 		goto err_stop_iio_cb;
 	}
 
-	pwm_apply_args(data->pwm);
-
-	err = pwm_enable(data->pwm);
+	pwm_init_state(data->pwm, &pwm_state);
+	pwm_state.enabled = true;
+	err = pwm_apply_might_sleep(data->pwm, &pwm_state);
 	if (err) {
 		dev_err(&pdev->dev, "Failed to start pwm.\n");
 		goto err_stop_iio_cb;
