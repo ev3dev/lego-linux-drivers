@@ -701,4 +701,5 @@ lego_device_driver(legoev3_motor_driver);
 MODULE_DESCRIPTION("Motor driver for LEGO MINDSTORMS EV3");
 MODULE_AUTHOR("Ralph Hempel <rhempel@hempeldesigngroup.com>");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 MODULE_ALIAS("lego:legoev3-motor");

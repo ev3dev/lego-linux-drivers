@@ -191,5 +191,6 @@ module_exit(ev3_ports_driver_exit);
 MODULE_DESCRIPTION("Support for LEGO MINDSTORMS EV3 input and output ports.");
 MODULE_AUTHOR("David Lechner <david@lechnology.com>");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("IIO_CONSUMER");
 MODULE_SOFTDEP("pre: iio-trig-hrtimer");
 MODULE_ALIAS("platform:ev3-ports");
