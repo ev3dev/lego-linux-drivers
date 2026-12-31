@@ -407,8 +407,8 @@ static int ti_pru_intc_probe(struct platform_device *pdev)
 	if (err < 0)
 		goto err_pm_runtime_disable;
 
-	intc->domain = irq_domain_add_linear(dev->of_node, intc->num_events,
-					     &ti_pru_intc_irq_domain_ops, intc);
+	intc->domain = irq_domain_create_linear(dev_fwnode(dev), intc->num_events,
+						&ti_pru_intc_irq_domain_ops, intc);
 	if (!intc->domain) {
 		err = -ENOMEM;
 		goto err_pm_runtime_disable;
