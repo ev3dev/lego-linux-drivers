@@ -65,7 +65,7 @@ struct lego_device *lego_device_register(const char *name,
 	 */
 	ldev->dev.of_node = of_get_child_by_name(port->dev.parent->of_node, "motor");
 
-	strncpy(ldev->name, name, LEGO_NAME_SIZE);
+	strscpy(ldev->name, name);
 	ldev->port = port;
 	snprintf(init_name, LEGO_NAME_SIZE, "%s:%s", ldev->port->address,
 		 ldev->name);

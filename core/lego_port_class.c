@@ -186,7 +186,7 @@ static ssize_t set_device_store(struct device *dev,
 	if (!port->set_device)
 		return -EOPNOTSUPP;
 
-	strncpy(name, buf, LEGO_NAME_SIZE);
+	strscpy(name, buf);
 	ret = port->set_device(port->context, strstrip(name));
 	if (ret < 0)
 		return ret;

@@ -260,8 +260,8 @@ static int nxt_i2c_sensor_probe(struct i2c_client *client)
 	 * bug in the NXT I2C code where register 0x00 could not be read
 	 * reliably. So, we just ignore it along with the whitespace.
 	 */
-	strncpy(data->sensor.fw_version, strim(version[0] == 0xfd ?
-		(version + 1) : version), NXT_I2C_ID_STR_LEN + 1);
+	strscpy(data->sensor.fw_version,
+		strim(version[0] == 0xfd ? version + 1 : version));
 
 	for (i = 0; i < data->sensor.num_modes; i++) {
 		struct lego_sensor_mode_info *minfo = &data->sensor.mode_info[i];

@@ -611,7 +611,7 @@ static int ms_nxtmmx_register_out_port(struct ms_nxtmmx_data *mmx)
 	int err;
 
 	port->name = ms_nxtmmx_out_port_type.name;
-	strncpy(port->address, mmx->address, LEGO_NAME_SIZE);
+	strscpy(port->address, mmx->address);
 	port->num_modes = NUM_MS_NXTMMX_OUT_PORT_MODES;
 	port->supported_modes = LEGO_PORT_ALL_MODES;
 	port->mode_info = ms_nxtmmx_out_port_mode_info;
