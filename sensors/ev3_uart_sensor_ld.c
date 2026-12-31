@@ -1081,7 +1081,8 @@ static void ev3_uart_close(struct tty_struct *tty)
 		complete(&port->set_mode_completion);
 
 	cancel_work_sync(&port->connect_work);
-	cancel_work_sync(&port->change_bitrate_work);
+	/* The timer could still queue this work. */
+	disable_work_sync(&port->change_bitrate_work);
 	hrtimer_cancel(&port->keep_alive_timer);
 	tasklet_kill(&port->keep_alive_tasklet);
 	if (port->sensor.context)
