@@ -207,8 +207,8 @@ static int snd_legoev3_input_device_create(struct snd_card *card)
 	int err;
 
 	input = input_allocate_device();
-	if (IS_ERR(input))
-		return PTR_ERR(input);
+	if (!input)
+		return -ENOMEM;
 
 	input->name = card->shortname;
 	input->dev.parent = chip->card->dev;

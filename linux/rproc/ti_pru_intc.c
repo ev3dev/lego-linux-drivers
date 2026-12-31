@@ -349,6 +349,8 @@ static int ti_pru_intc_probe(struct platform_device *pdev)
 	int count, i, err;
 
 	intc = devm_kzalloc(dev, sizeof(*intc), GFP_KERNEL);
+	if (!intc)
+		return -ENOMEM;
 
 	platform_set_drvdata(pdev, intc);
 
